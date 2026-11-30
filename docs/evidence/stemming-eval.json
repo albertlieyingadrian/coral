@@ -1,0 +1,203 @@
+{
+  "generated": "2026-11-30T22:21:07.927Z",
+  "question": "Does stemming words in the search index (FTS5 porter) find more links again?",
+  "why": "In the skill eval, three fresh agents asked about \"Rust async cancellation\" and missed a page whose only matching word was \"cancel\".",
+  "method": "One snapshot of the owner's store, copied twice and pruned the same way; one copy indexed with unicode61, the other with porter unicode61; scripts/eval-retrieval.ts on each. Counts only.",
+  "plain": {
+    "all": {
+      "recency (no search)": {
+        "n": 547,
+        "recall@1": 0.157,
+        "recall@10": 0.3,
+        "mrr": 0.21
+      },
+      "distinctive words · ranked": {
+        "n": 547,
+        "recall@1": 0.057,
+        "recall@10": 0.179,
+        "mrr": 0.096
+      },
+      "distinctive words · bm25 only": {
+        "n": 547,
+        "recall@1": 0.069,
+        "recall@10": 0.194,
+        "mrr": 0.108
+      },
+      "any 3 words · ranked": {
+        "n": 547,
+        "recall@1": 0.044,
+        "recall@10": 0.104,
+        "mrr": 0.065
+      },
+      "any 3 words · bm25 only": {
+        "n": 547,
+        "recall@1": 0.049,
+        "recall@10": 0.113,
+        "mrr": 0.074
+      }
+    },
+    "reading list": {
+      "recency (no search)": {
+        "n": 216,
+        "recall@1": 0.134,
+        "recall@10": 0.204,
+        "mrr": 0.173
+      },
+      "distinctive words · ranked": {
+        "n": 216,
+        "recall@1": 0.046,
+        "recall@10": 0.213,
+        "mrr": 0.104
+      },
+      "distinctive words · bm25 only": {
+        "n": 216,
+        "recall@1": 0.042,
+        "recall@10": 0.199,
+        "mrr": 0.09
+      },
+      "any 3 words · ranked": {
+        "n": 216,
+        "recall@1": 0.032,
+        "recall@10": 0.102,
+        "mrr": 0.058
+      },
+      "any 3 words · bm25 only": {
+        "n": 216,
+        "recall@1": 0.028,
+        "recall@10": 0.079,
+        "mrr": 0.048
+      }
+    },
+    "sent by the person": {
+      "recency (no search)": {
+        "n": 12,
+        "recall@1": 0.083,
+        "recall@10": 0.083,
+        "mrr": 0.086
+      },
+      "distinctive words · ranked": {
+        "n": 12,
+        "recall@1": 0.167,
+        "recall@10": 0.25,
+        "mrr": 0.177
+      },
+      "distinctive words · bm25 only": {
+        "n": 12,
+        "recall@1": 0.167,
+        "recall@10": 0.167,
+        "mrr": 0.174
+      },
+      "any 3 words · ranked": {
+        "n": 12,
+        "recall@1": 0.083,
+        "recall@10": 0.083,
+        "mrr": 0.104
+      },
+      "any 3 words · bm25 only": {
+        "n": 12,
+        "recall@1": 0.083,
+        "recall@10": 0.167,
+        "mrr": 0.13
+      }
+    }
+  },
+  "stemmed": {
+    "all": {
+      "recency (no search)": {
+        "n": 547,
+        "recall@1": 0.157,
+        "recall@10": 0.3,
+        "mrr": 0.21
+      },
+      "distinctive words · ranked": {
+        "n": 545,
+        "recall@1": 0.062,
+        "recall@10": 0.158,
+        "mrr": 0.094
+      },
+      "distinctive words · bm25 only": {
+        "n": 545,
+        "recall@1": 0.064,
+        "recall@10": 0.178,
+        "mrr": 0.102
+      },
+      "any 3 words · ranked": {
+        "n": 547,
+        "recall@1": 0.04,
+        "recall@10": 0.112,
+        "mrr": 0.062
+      },
+      "any 3 words · bm25 only": {
+        "n": 547,
+        "recall@1": 0.042,
+        "recall@10": 0.124,
+        "mrr": 0.067
+      }
+    },
+    "reading list": {
+      "recency (no search)": {
+        "n": 216,
+        "recall@1": 0.134,
+        "recall@10": 0.204,
+        "mrr": 0.173
+      },
+      "distinctive words · ranked": {
+        "n": 215,
+        "recall@1": 0.065,
+        "recall@10": 0.209,
+        "mrr": 0.116
+      },
+      "distinctive words · bm25 only": {
+        "n": 215,
+        "recall@1": 0.051,
+        "recall@10": 0.2,
+        "mrr": 0.098
+      },
+      "any 3 words · ranked": {
+        "n": 216,
+        "recall@1": 0.032,
+        "recall@10": 0.106,
+        "mrr": 0.057
+      },
+      "any 3 words · bm25 only": {
+        "n": 216,
+        "recall@1": 0.023,
+        "recall@10": 0.088,
+        "mrr": 0.045
+      }
+    },
+    "sent by the person": {
+      "recency (no search)": {
+        "n": 12,
+        "recall@1": 0.083,
+        "recall@10": 0.083,
+        "mrr": 0.086
+      },
+      "distinctive words · ranked": {
+        "n": 12,
+        "recall@1": 0.167,
+        "recall@10": 0.25,
+        "mrr": 0.199
+      },
+      "distinctive words · bm25 only": {
+        "n": 12,
+        "recall@1": 0.167,
+        "recall@10": 0.167,
+        "mrr": 0.174
+      },
+      "any 3 words · ranked": {
+        "n": 12,
+        "recall@1": 0.167,
+        "recall@10": 0.167,
+        "mrr": 0.181
+      },
+      "any 3 words · bm25 only": {
+        "n": 12,
+        "recall@1": 0.083,
+        "recall@10": 0.25,
+        "mrr": 0.14
+      }
+    }
+  },
+  "decision": "Kept plain words. Stemming lowered recall@10 for distinctive-word queries over all links (0.179 to 0.158) and changed little else (reading list recall@1 0.046 to 0.065, recall@10 0.213 to 0.209). Listing by time beat both (recall@10 0.30), so the skill now tells agents to list a time window and judge meaning themselves."
+}

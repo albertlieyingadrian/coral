@@ -134,6 +134,26 @@ const MIGRATIONS: Migration[] = [
  */
 const SEARCH_INDEX = 1;
 
+/**
+ * The search index. Words are not stemmed: on the owner's history, porter stemming put fewer
+ * held-out links in the top ten (0.158 against 0.179; docs/evidence/stemming-eval.json).
+ * Rebuilding drops and creates the table, so a new tokenizer takes effect with a SEARCH_INDEX bump.
+ */
+const SEARCH_TABLE =
+  "CREATE VIRTUAL TABLE sightings_fts USING fts5(title, address, context, tokenize = 'unicode61 remove_diacritics 2', content = '')";
+
+/**
+ * What links, their state and each sighting's tier were derived with. Bump it with any change to
+ * how addresses are classified, labelled or tiered (url.ts, retention.ts, recompute): the store
+ * then derives them again from the sightings, the way a fresh store would. The owner's settings
+ * are part of it, so naming another GitHub account re-derives too.
+ */
+const RULES = 2;
+
+function rulesVersion(owner: Owner): string {
+  return `${RULES} ${JSON.stringify(owner)}`;
+}
+
 /** What a sighting is searched by. Adding a row to the index and taking it out must use the same values. */
 function searchText(s: { label?: string | null; note?: string | null; url: string; context?: string | null }): [string, string, string] {
   return [[s.label, s.note].filter(Boolean).join(" "), addressWords(s.url), s.context ?? ""];
@@ -145,7 +165,8 @@ function searchIndexVersion(db: Database): string {
 
 /** Empty the search index and fill it again from the sightings. */
 function reindexSearch(db: Database): void {
-  db.exec("INSERT INTO sightings_fts (sightings_fts) VALUES ('delete-all')");
+  db.exec("DROP TABLE IF EXISTS sightings_fts");
+  db.exec(SEARCH_TABLE);
   const addSighting = db.query("INSERT INTO sightings_fts (rowid, title, address, context) VALUES (?, ?, ?, ?)");
   for (const r of db.query("SELECT rowid, url, label, note, context FROM sightings").iterate() as Iterable<{ rowid: number; url: string; label: string | null; note: string | null; context: string | null }>)
     addSighting.run(r.rowid, ...searchText(r));
@@ -262,6 +283,7 @@ export class LinksStore {
     this.clock = new Clock(device.id);
     const latest = this.db.query("SELECT max(stamp) AS s FROM marks").get() as { s: string | null };
     if (latest.s) this.clock.observe(latest.s);
+    if (this.metaValue("rules") !== rulesVersion(this.owner)) this.rebuildDerived();
     if (this.db.query("SELECT 1 FROM sightings WHERE tier IS NULL LIMIT 1").get()) write(this.db, () => this.assignTiers());
     if (this.metaValue("search_index") !== searchIndexVersion(this.db)) write(this.db, () => reindexSearch(this.db));
   }
@@ -528,6 +550,7 @@ export class LinksStore {
       this.db.exec("DELETE FROM links; DELETE FROM link_state;");
       for (const { key } of this.db.query("SELECT DISTINCT key FROM sightings").all() as { key: string }[]) this.recompute(key);
       for (const { key } of this.db.query("SELECT DISTINCT key FROM marks").all() as { key: string }[]) this.recomputeState(key);
+      this.setMeta("rules", rulesVersion(this.owner));
     });
   }
 
@@ -630,5 +653,9 @@ export class LinksStore {
   }
 }
 
-/** Links in the reading list: anything a person sent or saved, and what agents sent that is not work noise. */
-export const READING_LIST = "(l.human_sent + l.saved > 0 OR (l.noise IS NULL AND l.agent_sent > 0))";
+/**
+ * Links in the reading list: anything saved, and what people and agents sent that is not work
+ * noise. A person's own PRs, previews and dashboards stay out even when they sent them (they
+ * paste those to get work done, not to read later); search still finds them and `work` lists them.
+ */
+export const READING_LIST = "(l.saved > 0 OR (l.noise IS NULL AND l.human_sent + l.agent_sent > 0))";

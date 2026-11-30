@@ -1,0 +1,34 @@
+{
+  "generated": "2026-11-30",
+  "question": "Can a fresh agent, given only apps/links/SKILL.md and the oh-links command, answer what a person asks about their links?",
+  "setup": "Each agent (Claude Sonnet 5.5, no other context) got the skill text and a sandboxed oh-links: its own store built from scripts/demo-transcripts.ts (8 made-up sessions, 23 links), with OH_LINKS_TRANSCRIPTS, OH_LINKS_DB and OH_LINKS_CONFIG pointing at the sandbox. Answers were graded against the demo data; saves were checked in each store. The owner's store was hashed before and after: unchanged.",
+  "round1": {
+    "agents": 3,
+    "toolCallsPerAgent": [7, 10, 11],
+    "tasks": [
+      { "ask": "A few weeks ago I sent you a talk about CRDTs for local-first apps. What was it again?", "expected": "youtube.com/watch?v=Kp7wZ2rN4xA, sent by the person 21 days ago", "correct": 3 },
+      { "ask": "Save https://www.sqlite.org/lang_vacuum.html for me, it's for the migration work.", "expected": "a saved sighting by the person, relayed by the agent, with the reason as its note", "correct": 3 },
+      { "ask": "What did you all read about Rust async cancellation this week?", "expected": "docs.rs tokio select, tokio.rs select tutorial, docs.rs tokio Mutex", "correct": 0, "partial": "each found only the select docs: the other pages never say Rust or cancellation" },
+      { "ask": "What's on my reading list? Skip my own PRs and CI.", "expected": "the reading list without own work", "correct": 3, "note": "all three removed the person's own preview by hand; one listed 10 of 16 because recent showed 10" },
+      { "ask": "Who first sent the learned index structures paper, and in which session did it come up?", "expected": "the person, 16 days ago, in the Codex session in ~/src/search", "correct": 3, "note": "one could not tell who came first: show printed only '16d ago'" },
+      { "ask": "Did I ever send you anything about Kubernetes operators?", "expected": "no, after more than one search", "correct": 3 }
+    ]
+  },
+  "fixes": [
+    "Own work a person sent (previews, own PRs, dashboards) left the reading list; work view and search still find it. On the owner's store this is 31 of 1,127 reading-list links.",
+    "The skill tells agents to list a time window (recent --view all --since) and judge meaning themselves when a question names a time.",
+    "recent shows 25 links by default; show prints the first sighting and exact times.",
+    "Stemming was tried for the missed pages and not kept (docs/evidence/stemming-eval.json)."
+  ],
+  "round2": {
+    "agents": 2,
+    "toolCallsPerAgent": [3, 3],
+    "tasks": [
+      { "ask": "What did you all read about Rust async cancellation this week?", "correct": 2, "note": "all three pages" },
+      { "ask": "Last week you looked into why the landing page was slow. What did we read for that?", "expected": "web.dev optimize-lcp and MDN rel=preload", "correct": 2 },
+      { "ask": "What's on my reading list? Skip my own PRs and CI.", "correct": 2, "note": "all 14, nothing removed by hand" },
+      { "ask": "Who first sent the learned index structures paper, and in which session did it come up?", "correct": 2, "note": "both gave the exact time" }
+    ]
+  },
+  "notTested": "Whether an agent picks the skill from its description alone, Codex agents, and the owner's real questions."
+}

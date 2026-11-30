@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Root } from "../src/roots.ts";
+import { rootsIn, type Root } from "../src/roots.ts";
 import type { Owner } from "../src/url.ts";
 
 export const OWNER: Owner = { github: ["demo-owner"], sites: ["demo-owner.dev"] };
@@ -180,9 +180,4 @@ export function writeFixture(dir: string, files: FixtureFiles = fixtureFiles()):
   return roots(dir);
 }
 
-export function roots(dir: string): Root[] {
-  return [
-    { kind: "claude", path: join(dir, "claude", "projects") },
-    { kind: "codex", path: join(dir, "codex", "sessions") },
-  ];
-}
+export const roots = rootsIn;

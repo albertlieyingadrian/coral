@@ -54,6 +54,16 @@ describe("findUrls", () => {
   });
 });
 
+describe("titles made from the address", () => {
+  const label = (raw: string) => classify(canonicalize(raw)!, OWNER).label;
+  test("keep the part of the query that names the page, and drop a lone slash", () => {
+    expect(label("https://www.youtube.com/watch?v=Kp7wZ2rN4xA&utm_source=share")).toBe("youtube.com/watch?v=Kp7wZ2rN4xA");
+    expect(label("https://www.youtube.com/watch?v=Qd3kT9mWv2s")).not.toBe(label("https://www.youtube.com/watch?v=Kp7wZ2rN4xA"));
+    expect(label("https://news.ycombinator.com/item?id=1")).toBe("news.ycombinator.com/item?id=1");
+    expect(label("https://crdt.tech/")).toBe("crdt.tech");
+  });
+});
+
 describe("classify and noise", () => {
   const kind = (raw: string) => {
     const c = canonicalize(raw)!;

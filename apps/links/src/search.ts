@@ -247,8 +247,12 @@ export function snippet(context: string | undefined, words: string[], radius = 1
     at = lower.indexOf(w);
     if (at !== -1) break;
   }
-  if (at === -1) return context.length > radius * 2 ? context.slice(0, radius * 2).trimEnd() + " …" : context;
-  const start = Math.max(0, at - radius);
-  const end = Math.min(context.length, at + radius);
+  let start = at === -1 ? 0 : Math.max(0, at - radius);
+  let end = Math.min(context.length, at === -1 ? radius * 2 : at + radius);
+  // Cut between words, unless a word runs on for more than 25 characters (an address, say).
+  const after = context.indexOf(" ", start);
+  if (start > 0 && after !== -1 && after - start < 25 && (at === -1 || after < at)) start = after + 1;
+  const before = context.lastIndexOf(" ", end);
+  if (end < context.length && before > start && end - before < 25) end = before;
   return (start > 0 ? "… " : "") + context.slice(start, end).trim() + (end < context.length ? " …" : "");
 }

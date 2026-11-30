@@ -33,10 +33,11 @@ and agents sent, opened and saved, with who, when and what was said around them.
 Filters for search and recent:
   --by human|agent|automation  Only links a person / an agent / an automation sent, saved or opened
   --view reading|visited|work|saved|archived|all
-                               reading: sent or saved (default for recent); visited: pages agents
-                               opened; work: own PRs, CI, previews, dashboards; all: everything
+                               reading: sent or saved, without your own work (default for recent);
+                               visited: pages agents opened; work: your PRs, CI, previews,
+                               dashboards; all: everything
   --kind web,docs,paper,video,post,discussion,repo,pr,issue,code,package,…
-  --site HOST    --since 7d|24h|2026-11-01    --limit N (default 10)    --json
+  --site HOST    --since 7d|24h|2026-11-01    --limit N (search 10, recent 25)    --json
 
 search and recent read new transcript lines first (up to about 2 seconds); --no-index skips that.
 
@@ -66,6 +67,12 @@ export function ago(iso: string, now = Date.now()): string {
 }
 
 const VERB = { sent: "sent", visited: "opened", mentioned: "mentioned", saved: "saved" } as const;
+
+/** "16d ago (Nov 14, 10:21)": relative for reading, and exact so two times on one day can be told apart. */
+export function when(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  return `${ago(iso, now)} (${d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })})`;
+}
 
 /** Who is running this command: the person at a terminal, or an agent in a session. */
 export function caller(env = process.env): { by: Principal; session?: string } {
@@ -139,7 +146,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       kinds: values.kind?.split(",").map((s) => s.trim()).filter(Boolean),
       host: values.site,
       since: since(values.since),
-      limit: values.limit ? Number(values.limit) : 10,
+      limit: values.limit ? Number(values.limit) : command === "recent" ? 25 : 10,
     };
     if (values.view && !q.view) throw new Error(`--view takes ${VIEWS.join(", ")}`);
     if (values.by && !q.by) throw new Error("--by takes human, agent or automation");
@@ -170,8 +177,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         }
         console.log(`${link.custom_title || link.title}\n${link.url}\n${link.kind}${link.own ? " (yours)" : ""} · ${link.host} · first ${ago(link.first_at)} · last ${ago(link.last_at)} · ${link.sessions} sessions${link.noise ? ` · hidden from the reading list: ${link.noise}` : ""}`);
         console.log(keptUntil ? `Kept until ${keptUntil.slice(0, 10)} unless it is seen again or saved.` : "Kept for good.");
+        const first = sightings.at(-1);
+        if (first) console.log(`First: ${authorName(first.by)} ${VERB[first.relation]} it ${when(first.at)}${first.sessionTitle ? ` in “${first.sessionTitle.slice(0, 70)}”` : ""}.`);
+        if (sightings.length > Number(values.limit ?? 20)) console.log(`The newest ${Number(values.limit ?? 20)} of ${sightings.length} times it came up:`);
         for (const s of sightings.slice(0, Number(values.limit ?? 20))) {
-          console.log(`\n- ${authorName(s.by)} ${VERB[s.relation]} it ${ago(s.at)}${s.sessionTitle ? ` in “${s.sessionTitle.slice(0, 70)}”` : ""}${s.project ? ` (${s.project.replace(homedir(), "~")})` : ""}`);
+          console.log(`\n- ${authorName(s.by)} ${VERB[s.relation]} it ${when(s.at)}${s.sessionTitle ? ` in “${s.sessionTitle.slice(0, 70)}”` : ""}${s.project ? ` (${s.project.replace(homedir(), "~")})` : ""}`);
           if (s.note) console.log(`  note: ${s.note}`);
           if (s.context) console.log(`  “${s.context.slice(0, 400)}”`);
         }

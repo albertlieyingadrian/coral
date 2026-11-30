@@ -210,7 +210,10 @@ const POST = /^(x\.com|twitter\.com|mobile\.twitter\.com|threads\.net|bsky\.app|
 
 export function classify(c: Canonical, owner: Owner): Classified {
   const { host } = c;
-  const path = new URL(c.url).pathname;
+  const { pathname: path, search } = new URL(c.url);
+  // What a title falls back to: the address without its scheme or a lone "/", and with the part of
+  // the query that names the page (a video's v=, a thread's id=), which canonicalize kept.
+  const where = host + (path === "/" ? "" : path) + search;
   const parts = path.split("/").filter(Boolean);
   const ownSite = owner.sites.some((s) => host === s || host.endsWith("." + s));
   const result = (kind: Kind, label: string, extra: Partial<Classified> = {}): Classified => ({
@@ -219,9 +222,9 @@ export function classify(c: Canonical, owner: Owner): Classified {
     label,
     ...extra,
   });
-  if (PRIVATE_HOST.test(host)) return result("local", host + path);
-  if (NAMESPACE_HOST.test(host) || (host === "w3.org" && /^\/(1999|2000|2001|XML)\//.test(path))) return result("namespace", host + path);
-  if (PLACEHOLDER_HOST.test(host)) return result("placeholder", host + path);
+  if (PRIVATE_HOST.test(host)) return result("local", where);
+  if (NAMESPACE_HOST.test(host) || (host === "w3.org" && /^\/(1999|2000|2001|XML)\//.test(path))) return result("namespace", where);
+  if (PLACEHOLDER_HOST.test(host)) return result("placeholder", where);
   if (host === "github.com" && parts.length >= 1) {
     const [org, repo, section, id] = parts;
     const name = repo ? `${org}/${repo}` : org!;
@@ -241,19 +244,19 @@ export function classify(c: Canonical, owner: Owner): Classified {
   }
   if (host === "gist.github.com") return result("code", "gist " + (parts[1] ?? parts[0] ?? ""));
   if (/^(raw|objects|avatars|user-images|private-user-images)\.githubusercontent\.com$/.test(host) || host === "api.github.com" || host === "uploads.github.com")
-    return { ...result("github", host + path), own: owner.github.some((o) => parts[0]?.toLowerCase() === o.toLowerCase() || parts[1]?.toLowerCase() === o.toLowerCase()) };
+    return { ...result("github", where), own: owner.github.some((o) => parts[0]?.toLowerCase() === o.toLowerCase() || parts[1]?.toLowerCase() === o.toLowerCase()) };
   if (host === "claude.ai" && /\/artifact\//.test(path)) return result("artifact", "Artifact " + (parts.at(-1) ?? "").slice(0, 8));
-  if (/^(claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com|perplexity\.ai)$/.test(host)) return result("chat", host + path);
+  if (/^(claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com|perplexity\.ai)$/.test(host)) return result("chat", where);
   if (PREVIEW.test(host)) return result("preview", host);
-  if (DASHBOARD.some((re) => re.test(host)) || /^(console|dashboard|dash|admin)\./.test(host)) return result("dashboard", host + path);
-  if (VIDEO.test(host)) return result("video", host + path);
-  if (PAPER.test(host) || /\.pdf$/i.test(path)) return result("paper", host + path);
-  if (PACKAGE.test(host)) return result("package", host + path);
-  if (DISCUSSION.test(host)) return result("discussion", host + path);
-  if (POST.test(host)) return result("post", host + path);
+  if (DASHBOARD.some((re) => re.test(host)) || /^(console|dashboard|dash|admin)\./.test(host)) return result("dashboard", where);
+  if (VIDEO.test(host)) return result("video", where);
+  if (PAPER.test(host) || /\.pdf$/i.test(path)) return result("paper", where);
+  if (PACKAGE.test(host)) return result("package", where);
+  if (DISCUSSION.test(host)) return result("discussion", where);
+  if (POST.test(host)) return result("post", where);
   if (/^(docs|developer|developers|devdocs|learn|support|help|platform|code)\./.test(host) || /^\/(docs|documentation|reference|api|guide|guides|manual)(\/|$)/.test(path))
-    return result("docs", host + path);
-  return result("web", host + path);
+    return result("docs", where);
+  return result("web", where);
 }
 
 /** Kinds that the reading list hides unless asked: work traffic, machinery and dead ends. */

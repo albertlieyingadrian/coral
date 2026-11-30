@@ -77,7 +77,8 @@ describe("pruning", () => {
   test("after two weeks own work and other noise are gone, even what a person sent; the reading list keeps the rest", async () => {
     const { store } = await storeAt(FIXTURE_NOW);
     const reading = () => list(store, { view: "reading", limit: 100 }).map((h) => h.link.key);
-    expect(reading()).toContain(key(PR));
+    const work = () => list(store, { view: "work", limit: 100 }).map((h) => h.link.key);
+    expect(work()).toContain(key(PR));
     expect(store.keptUntil(key(PR))).toBe(new Date(Date.parse("2026-11-20T10:07:00.000Z") + 14 * 864e5).toISOString());
     expect(store.keptUntil(key(BUN))).toBeNull();
 
@@ -88,7 +89,7 @@ describe("pruning", () => {
     expect(r).toEqual(dry);
     expect(r.sightings).toBeGreaterThan(0);
     for (const gone of [PR, CI, "http://localhost:3000/admin"]) expect(store.resolve(gone)).toBeNull();
-    expect(reading()).not.toContain(key(PR));
+    expect(work()).not.toContain(key(PR));
     expect(reading()).toEqual(expect.arrayContaining([key(BUN), key("https://arxiv.org/abs/2401.00001"), key("https://www.youtube.com/watch?v=dQw4w9WgXcQ")]));
     expect(store.resolve(DUCKDB)).not.toBeNull(); // research lasts 30 days
     expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, links: 0 }); // pruning twice is pruning once
@@ -143,6 +144,30 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
     merged.importLines(unpruned);
     expect(rows(merged)).toEqual(rows(early.store));
     for (const s of [late.store, early.store, merged]) s.close();
+  });
+
+  test("links and tiers are derived again when the owner's settings change, as a fresh store would derive them", async () => {
+    const dir = fresh();
+    const path = join(dir, "store", "links.sqlite");
+    const home = join(dir, "home");
+    const store = new LinksStore(path, OWNER, AT_FIXTURE);
+    await indexTranscripts(store, { roots: writeFixture(home) });
+    const before = rows(store);
+    expect(tiersOf(store, PR)).toEqual(["human:sent:work"]);
+    store.close();
+
+    const nobody = { github: [], sites: [] };
+    const other = new LinksStore(path, nobody, AT_FIXTURE);
+    expect(tiersOf(other, PR)).toEqual(["human:sent:keep"]); // no longer the owner's own work
+    expect(other.resolve(PR)!.own).toBe(0);
+    const freshOther = new LinksStore(join(dir, "fresh", "links.sqlite"), nobody, AT_FIXTURE);
+    await indexTranscripts(freshOther, { roots: roots(home) });
+    expect(rows(other)).toEqual(rows(freshOther));
+    for (const s of [other, freshOther]) s.close();
+
+    const back = new LinksStore(path, OWNER, AT_FIXTURE);
+    expect(rows(back)).toEqual(before);
+    back.close();
   });
 
   test("the search indexes are rebuilt when the words they were built with may have changed", async () => {

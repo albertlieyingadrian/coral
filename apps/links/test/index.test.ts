@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { indexTranscripts } from "../src/indexer.ts";
-import { list, search } from "../src/search.ts";
+import { discoverRoots } from "../src/roots.ts";
+import { list, search, snippet } from "../src/search.ts";
 import { LinksStore } from "../src/store.ts";
 import { canonicalize } from "../src/url.ts";
 import { AT_FIXTURE, CLAUDE_SESSION, CODEX_SESSION, OWNER, SECRETS, fixtureFiles, roots, tempDir, writeFixture } from "./fixture.ts";
@@ -82,12 +83,16 @@ describe("the reading list", async () => {
   const { store } = await indexedStore();
   const reading = new Set(list(store, { view: "reading", limit: 500 }).map((h) => h.link.key));
 
-  test("never hides a link a person sent, whatever its kind", () => {
-    const sent = store.db.query("SELECT DISTINCT key FROM sightings WHERE by_kind = 'human' AND relation = 'sent'").all() as { key: string }[];
-    expect(sent.length).toBeGreaterThanOrEqual(9);
-    for (const { key } of sent) expect(reading.has(key)).toBe(true);
-    // Including the ones the noise rules would hide if an agent had sent them.
-    for (const url of ["https://demo-git-main.vercel.app/?_vercel_share=any", "https://github.com/demo-owner/app/pull/42", "http://localhost:3000/admin"]) expect(reading.has(key(url))).toBe(true);
+  test("shows every link a person sent except their own work, which stays findable", () => {
+    const sent = store.db.query("SELECT DISTINCT s.key, l.noise FROM sightings s JOIN links l ON l.key = s.key WHERE s.by_kind = 'human' AND s.relation = 'sent'").all() as { key: string; noise: string | null }[];
+    expect(sent.filter((s) => !s.noise).length).toBeGreaterThanOrEqual(4);
+    for (const { key, noise } of sent) expect(reading.has(key)).toBe(!noise);
+    const work = new Set(list(store, { view: "work", limit: 500 }).map((h) => h.link.key));
+    for (const url of ["https://demo-git-main.vercel.app/?_vercel_share=any", "https://github.com/demo-owner/app/pull/42", "http://localhost:3000/admin"]) {
+      expect(reading.has(key(url))).toBe(false);
+      expect(work.has(key(url))).toBe(true);
+    }
+    expect(search(store, { text: "demo-owner app 42" }).map((h) => h.link.key)).toContain(key("https://github.com/demo-owner/app/pull/42"));
   });
 
   test("shows what agents sent, without work noise, automation-only or subagent-only links", () => {
@@ -129,6 +134,14 @@ describe("search", async () => {
     for (const text of ["litestream", "starvation", "missingpageword", "replication"]) expect(search(store, { text })).toEqual([]);
     expect(store.resolve("https://bun.sh/docs/api/sqlite")!.title).toBe("Bun SQLite guide"); // named by the link an agent wrote
   });
+  test("snippets show the matched word and are cut between words", () => {
+    const said = "The talk argues for CRDTs over a central server. The essay https://www.inkandswitch.com/local-first/ sets out the seven ideals, and https://automerge.org/docs/hello/ is the quickest way to try one.";
+    const s = snippet(said, ["essay"], 40)!;
+    expect(s).toBe("… for CRDTs over a central server. The essay https://www.inkandswitch.com/local …"); // an address is cut where it must be
+    expect(snippet(said, ["nothing"], 40)).toBe("The talk argues for CRDTs over a central server. The essay …");
+    expect(snippet("short and sweet", ["sweet"])).toBe("short and sweet");
+    expect(snippet("x".repeat(300), ["nothing"], 40)).toBe("x".repeat(80) + " …");
+  });
   test("can leave out a session, for held-out evaluation", () => {
     expect(search(store, { text: "summarize arxiv" }).length).toBeGreaterThan(0);
     expect(search(store, { text: "summarize", excludeSession: CODEX_SESSION }).some((h) => h.link.host === "arxiv.org")).toBe(false);
@@ -152,6 +165,21 @@ describe("no credential reaches the store", () => {
         for (const piece of pieces) expect({ secret, found: bytes.includes(piece) }).toEqual({ secret, found: false });
       }
     }
+  });
+});
+
+describe("which transcripts are read", () => {
+  test("OH_LINKS_TRANSCRIPTS replaces every real folder, including the ones the environment names", () => {
+    const dir = tempDir();
+    const home = join(dir, "home");
+    mkdirSync(join(home, ".claude", "projects"), { recursive: true });
+    mkdirSync(join(dir, "account", "projects"), { recursive: true });
+    const demo = join(dir, "demo");
+    writeFixture(demo);
+    const env = { CLAUDE_CONFIG_DIR: join(dir, "account"), CODEX_HOME: join(dir, "codex-home") };
+    expect(discoverRoots(home, env).map((r) => r.path)).toEqual([realpathSync(join(home, ".claude", "projects")), realpathSync(join(dir, "account", "projects"))]);
+    expect(discoverRoots(home, { ...env, OH_LINKS_TRANSCRIPTS: demo })).toEqual(roots(realpathSync(demo)));
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

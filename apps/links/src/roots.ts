@@ -16,24 +16,40 @@ function children(dir: string): string[] {
   }
 }
 
+/** The transcript folders inside `dir` when it is laid out as `claude/projects` and `codex/sessions`. */
+export function rootsIn(dir: string): Root[] {
+  return [
+    { kind: "claude", path: join(dir, "claude", "projects") },
+    { kind: "codex", path: join(dir, "codex", "sessions") },
+  ];
+}
+
 /**
  * Where this Mac keeps transcripts: the default Claude and Codex folders, the folders named by
  * `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and each account folder a launcher keeps under
  * `~/.local/state/diocles`.
+ *
+ * `OH_LINKS_TRANSCRIPTS` replaces all of them with one folder laid out as `claude/projects` and
+ * `codex/sessions`, so a test or a demo store never reads the real ones.
  */
 export function discoverRoots(home = homedir(), env: Record<string, string | undefined> = process.env): Root[] {
-  const candidates: Root[] = [
-    { kind: "claude", path: join(home, ".claude", "projects") },
-    { kind: "codex", path: join(home, ".codex", "sessions") },
-  ];
-  if (env.CLAUDE_CONFIG_DIR) candidates.push({ kind: "claude", path: join(env.CLAUDE_CONFIG_DIR, "projects") });
-  if (env.CODEX_HOME) candidates.push({ kind: "codex", path: join(env.CODEX_HOME, "sessions") });
-  const state = join(home, ".local", "state", "diocles");
-  for (const group of children(state)) {
-    const name = group.split("/").pop() ?? "";
-    for (const account of children(group)) {
-      if (name.startsWith("claude-")) candidates.push({ kind: "claude", path: join(account, "config", "projects") });
-      if (name.startsWith("codex-")) candidates.push({ kind: "codex", path: join(account, "home", "sessions") });
+  const only = env.OH_LINKS_TRANSCRIPTS;
+  const candidates: Root[] = only
+    ? rootsIn(only)
+    : [
+        { kind: "claude", path: join(home, ".claude", "projects") },
+        { kind: "codex", path: join(home, ".codex", "sessions") },
+      ];
+  if (!only) {
+    if (env.CLAUDE_CONFIG_DIR) candidates.push({ kind: "claude", path: join(env.CLAUDE_CONFIG_DIR, "projects") });
+    if (env.CODEX_HOME) candidates.push({ kind: "codex", path: join(env.CODEX_HOME, "sessions") });
+    const state = join(home, ".local", "state", "diocles");
+    for (const group of children(state)) {
+      const name = group.split("/").pop() ?? "";
+      for (const account of children(group)) {
+        if (name.startsWith("claude-")) candidates.push({ kind: "claude", path: join(account, "config", "projects") });
+        if (name.startsWith("codex-")) candidates.push({ kind: "codex", path: join(account, "home", "sessions") });
+      }
     }
   }
   const seen = new Set<string>();
