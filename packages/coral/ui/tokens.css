@@ -1,0 +1,81 @@
+/* Coral: dark design tokens and the few base components every local app shares. No web fonts, no network. */
+:root {
+  color-scheme: dark;
+  --bg: #0c0d0f;
+  --panel: #121417;
+  --raised: #181b1f;
+  --hover: #1d2126;
+  --line: #24282e;
+  --line-strong: #323840;
+  --text: #e7e9ec;
+  --muted: #a1a8b1;
+  --dim: #6f7680;
+  --accent: #6aa8ff;
+  --accent-soft: rgba(106, 168, 255, 0.14);
+  --human: #f2c46d;
+  --human-soft: rgba(242, 196, 109, 0.13);
+  --agent: #9db8ff;
+  --agent-soft: rgba(157, 184, 255, 0.1);
+  --automation: #8d939c;
+  --danger: #ff7b72;
+  --radius: 8px;
+  --radius-sm: 5px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --focus: 0 0 0 2px rgba(106, 168, 255, 0.55);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: none; box-shadow: var(--focus); }
+mark { background: rgba(242, 196, 109, 0.22); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+.c-avatar {
+  --size: 28px;
+  flex: none; width: var(--size); height: var(--size); border-radius: 7px;
+  display: inline-grid; place-items: center;
+  background: hsl(var(--hue, 210) 32% 22%); color: hsl(var(--hue, 210) 70% 78%);
+  font-weight: 600; font-size: calc(var(--size) * 0.46); letter-spacing: 0;
+}
+
+.c-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
+  border-radius: 999px; border: 1px solid var(--line); background: transparent;
+  font-size: 11.5px; color: var(--muted); white-space: nowrap; line-height: 1;
+}
+button.c-chip { cursor: pointer; height: 24px; padding: 0 10px; font-size: 12px; }
+button.c-chip:hover { background: var(--hover); color: var(--text); }
+.c-chip.is-active { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+.c-chip--human { color: var(--human); background: var(--human-soft); border-color: transparent; }
+.c-chip--agent { color: var(--agent); background: var(--agent-soft); border-color: transparent; }
+.c-chip--automation { color: var(--automation); }
+
+.c-kbd {
+  display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px;
+  border-radius: 4px; font: 11px/16px var(--mono); color: var(--muted); text-align: center;
+}
+
+.c-search {
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+}
+.c-search:focus-within { border-color: var(--line-strong); box-shadow: var(--focus); }
+.c-search svg { flex: none; color: var(--dim); }
+.c-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 14px; }
+.c-search input::placeholder { color: var(--dim); }
+.c-search input::-webkit-search-cancel-button { display: none; }
+
+.c-button {
+  height: 26px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--raised); color: var(--muted); cursor: pointer; font-size: 12px;
+}
+.c-button:hover { color: var(--text); background: var(--hover); }
+.c-button--primary { background: var(--accent); border-color: transparent; color: #08111f; font-weight: 600; }
+.c-button--primary:hover { background: #8bbcff; color: #08111f; }
+
+.c-select {
+  height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px;
+}

@@ -1,0 +1,121 @@
+{
+  "generated": "2026-11-30T21:12:22.013Z",
+  "method": "Known-item retrieval, held out: for links seen in 2+ sessions, query from the words around the link's latest top-level sighting (address words removed), searching only sightings before that moment and outside that session.",
+  "eligibleLinks": 573,
+  "sampled": 573,
+  "skippedFewWords": 2,
+  "seconds": 22.3,
+  "results": {
+    "all": {
+      "recency (no search)": {
+        "n": 571,
+        "recall@1": 0.151,
+        "recall@5": 0.242,
+        "recall@10": 0.287,
+        "mrr": 0.201
+      },
+      "distinctive words · ranked": {
+        "n": 571,
+        "recall@1": 0.054,
+        "recall@5": 0.131,
+        "recall@10": 0.179,
+        "mrr": 0.093
+      },
+      "distinctive words · bm25 only": {
+        "n": 571,
+        "recall@1": 0.067,
+        "recall@5": 0.152,
+        "recall@10": 0.196,
+        "mrr": 0.106
+      },
+      "any 3 words · ranked": {
+        "n": 571,
+        "recall@1": 0.051,
+        "recall@5": 0.091,
+        "recall@10": 0.11,
+        "mrr": 0.071
+      },
+      "any 3 words · bm25 only": {
+        "n": 571,
+        "recall@1": 0.04,
+        "recall@5": 0.098,
+        "recall@10": 0.128,
+        "mrr": 0.068
+      }
+    },
+    "reading list": {
+      "recency (no search)": {
+        "n": 225,
+        "recall@1": 0.129,
+        "recall@5": 0.173,
+        "recall@10": 0.196,
+        "mrr": 0.166
+      },
+      "distinctive words · ranked": {
+        "n": 225,
+        "recall@1": 0.053,
+        "recall@5": 0.178,
+        "recall@10": 0.222,
+        "mrr": 0.109
+      },
+      "distinctive words · bm25 only": {
+        "n": 225,
+        "recall@1": 0.049,
+        "recall@5": 0.156,
+        "recall@10": 0.209,
+        "mrr": 0.096
+      },
+      "any 3 words · ranked": {
+        "n": 225,
+        "recall@1": 0.062,
+        "recall@5": 0.116,
+        "recall@10": 0.147,
+        "mrr": 0.094
+      },
+      "any 3 words · bm25 only": {
+        "n": 225,
+        "recall@1": 0.036,
+        "recall@5": 0.102,
+        "recall@10": 0.129,
+        "mrr": 0.069
+      }
+    },
+    "sent by the person": {
+      "recency (no search)": {
+        "n": 14,
+        "recall@1": 0.071,
+        "recall@5": 0.071,
+        "recall@10": 0.071,
+        "mrr": 0.073
+      },
+      "distinctive words · ranked": {
+        "n": 14,
+        "recall@1": 0.143,
+        "recall@5": 0.143,
+        "recall@10": 0.214,
+        "mrr": 0.153
+      },
+      "distinctive words · bm25 only": {
+        "n": 14,
+        "recall@1": 0.143,
+        "recall@5": 0.143,
+        "recall@10": 0.143,
+        "mrr": 0.148
+      },
+      "any 3 words · ranked": {
+        "n": 14,
+        "recall@1": 0.214,
+        "recall@5": 0.286,
+        "recall@10": 0.286,
+        "mrr": 0.258
+      },
+      "any 3 words · bm25 only": {
+        "n": 14,
+        "recall@1": 0.143,
+        "recall@5": 0.357,
+        "recall@10": 0.357,
+        "mrr": 0.211
+      }
+    }
+  }
+}

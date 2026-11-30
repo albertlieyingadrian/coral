@@ -1,0 +1,20 @@
+{
+  "name": "@hraness/links",
+  "version": "0.1.0",
+  "description": "One reading list for every session: the links people and agents send, open and save, with who and where.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "oh-links": "./src/cli.ts"
+  },
+  "scripts": {
+    "build": "bun src/build.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@hraness/coral": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

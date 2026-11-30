@@ -1,0 +1,113 @@
+/**
+ * A local web server that only its owner can reach.
+ *
+ * - It listens on 127.0.0.1 alone.
+ * - Every page and call lives under a random path made for this run, so another site cannot
+ *   guess an address to send a request to.
+ * - The Host header must name this server, which stops DNS rebinding.
+ * - A call that changes something must come from this server's own pages: the Origin header
+ *   has to match and the body has to be JSON, which a cross-site form cannot send.
+ * - Responses carry a strict Content Security Policy and send no Referer, so the secret path
+ *   never leaks to a site the page links to.
+ */
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, sep } from "node:path";
+
+export interface LocalApp {
+  /** Handle an API call; `path` is relative to the secret prefix, e.g. `/api/links`. Return null for 404. */
+  api(request: Request, path: string, url: URL): Response | null | Promise<Response | null>;
+  /** Folder of built page assets served at the prefix; `index.html` answers `/`. */
+  assets?: string;
+}
+
+export interface ServeOptions {
+  port?: number;
+  /** The secret path segment; a random one by default. */
+  secret?: string;
+  csp?: string;
+}
+
+export const DEFAULT_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".json": "application/json",
+  ".map": "application/json",
+};
+
+function headers(csp: string, extra: Record<string, string> = {}): Headers {
+  return new Headers({
+    "Content-Security-Policy": csp,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    ...extra,
+  });
+}
+
+export function json(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+export interface Served {
+  url: string;
+  port: number;
+  secret: string;
+  stop(): void;
+}
+
+export function serveLocal(app: LocalApp, options: ServeOptions = {}): Served {
+  const secret = options.secret ?? randomBytes(16).toString("hex");
+  const csp = options.csp ?? DEFAULT_CSP;
+  const prefix = `/${secret}`;
+  let port = 0;
+  const deny = (status: number) => new Response(status === 404 ? "Not found" : "Forbidden", { status, headers: headers(csp, { "Content-Type": "text/plain" }) });
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port ?? 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      const host = request.headers.get("host") ?? "";
+      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return deny(403);
+      if (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) return deny(404);
+      const path = url.pathname.slice(prefix.length) || "/";
+      const origin = request.headers.get("origin");
+      const own = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+      if (origin !== null && !own.includes(origin)) return deny(403);
+      const site = request.headers.get("sec-fetch-site");
+      if (site && site !== "same-origin" && site !== "none") return deny(403);
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        if (origin === null) return deny(403);
+        if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return deny(403);
+      }
+      if (path.startsWith("/api/")) {
+        const response = await app.api(request, path, url);
+        if (!response) return deny(404);
+        const out = new Response(response.body, { status: response.status, headers: headers(csp) });
+        response.headers.forEach((value, key) => out.headers.set(key, value));
+        out.headers.set("Cache-Control", "no-store");
+        return out;
+      }
+      if (!app.assets) return deny(404);
+      if (url.pathname === prefix) return new Response(null, { status: 308, headers: headers(csp, { Location: prefix + "/" }) });
+      const rel = path === "/" ? "index.html" : decodeURIComponent(path.slice(1));
+      const file = normalize(join(app.assets, rel));
+      if (!file.startsWith(normalize(app.assets) + sep) || !existsSync(file) || !statSync(file).isFile()) return deny(404);
+      return new Response(readFileSync(file), {
+        headers: headers(csp, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": rel === "index.html" ? "no-store" : "private, max-age=60" }),
+      });
+    },
+  });
+  port = server.port!;
+  return { url: `http://127.0.0.1:${port}${prefix}/`, port, secret, stop: () => server.stop(true) };
+}

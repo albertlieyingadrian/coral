@@ -1,0 +1,438 @@
+{
+  "generated": "2026-11-30T20:50:47.345Z",
+  "window": {
+    "days": 60,
+    "since": "2026-10-01T20:47:42.412Z"
+  },
+  "scan": {
+    "roots": 15,
+    "files": 4999,
+    "gigabytes": 32.09,
+    "parsedLines": 5331065,
+    "seconds": 184.8
+  },
+  "sessions": {
+    "active": {
+      "claude": 205,
+      "codex": 551
+    },
+    "withLinks": 464,
+    "projectsWithLinks": 341
+  },
+  "sightings": {
+    "total": 20174,
+    "byWho": {
+      "agent/mentioned/claude-code": 2123,
+      "agent/mentioned/claude-code/subagent": 4235,
+      "agent/sent/claude-code": 1795,
+      "agent/visited/claude-code/subagent": 5087,
+      "agent/visited/claude-code": 1144,
+      "automation/sent/claude-code": 136,
+      "human/sent/claude": 49,
+      "human/sent/codex": 22,
+      "agent/visited/codex": 780,
+      "agent/sent/codex": 2445,
+      "agent/mentioned/codex/subagent": 1482,
+      "agent/visited/codex/subagent": 849,
+      "agent/sent/codex/subagent": 27
+    },
+    "byVia": {
+      "agent/subagent-brief": 1019,
+      "automation/command-output": 110,
+      "automation/task-notification": 21,
+      "automation/sdk": 5
+    },
+    "agentModelFamilies": {
+      "unknown": 1019,
+      "claude-opus": 9214,
+      "claude-fable": 3229,
+      "claude-haiku": 880,
+      "claude-sonnet": 42,
+      "gpt-6.2": 5343,
+      "gpt-6.1": 223,
+      "gpt-6": 17
+    }
+  },
+  "links": {
+    "distinct": 10665,
+    "withHumanSend": 63,
+    "agentOrAutomationOnly": 10602,
+    "inTwoOrMoreSessions": 1075,
+    "inFiveOrMoreSessions": 60,
+    "humanSentInTwoOrMoreSessions": 3,
+    "humanResendMedianGapDays": 2.3894972800925927,
+    "humanSentLaterSeenInOtherSessions": 13,
+    "carriedCredential": 7,
+    "kinds": {
+      "web": 4271,
+      "pr (own)": 1358,
+      "docs": 1249,
+      "paper": 592,
+      "repo": 442,
+      "github": 399,
+      "dashboard": 390,
+      "web (own)": 351,
+      "ci (own)": 325,
+      "code (own)": 282,
+      "code": 238,
+      "preview": 87,
+      "docs (own)": 73,
+      "pr": 66,
+      "discussion": 61,
+      "issue": 58,
+      "release (own)": 57,
+      "post": 56,
+      "video": 46,
+      "release": 41,
+      "repo (own)": 38,
+      "package": 30,
+      "placeholder": 25,
+      "namespace": 24,
+      "local": 23,
+      "chat": 20,
+      "artifact": 19,
+      "action": 12,
+      "commit (own)": 12,
+      "github (own)": 9,
+      "commit": 5,
+      "issue (own)": 2,
+      "action (own)": 2,
+      "dashboard (own)": 1,
+      "ci": 1
+    },
+    "defaultFilter": {
+      "shown": 7571,
+      "own GitHub work": 1758,
+      "own site": 420,
+      "dashboard": 391,
+      "ci": 326,
+      "preview": 87,
+      "placeholder": 25,
+      "namespace": 24,
+      "local": 23,
+      "chat": 20,
+      "action": 14,
+      "carries a credential": 6
+    },
+    "humanSentKinds": {
+      "preview": 16,
+      "web": 15,
+      "repo": 5,
+      "pr (own)": 5,
+      "post": 4,
+      "chat": 3,
+      "package": 3,
+      "web (own)": 2,
+      "docs (own)": 1,
+      "discussion": 1,
+      "action": 1,
+      "dashboard": 1,
+      "repo (own)": 1,
+      "video": 1,
+      "artifact": 1,
+      "code (own)": 1,
+      "paper": 1,
+      "docs": 1
+    },
+    "humanSentDefaultFilter": {
+      "shown": 32,
+      "preview": 16,
+      "own GitHub work": 7,
+      "chat": 3,
+      "own site": 2,
+      "carries a credential": 1,
+      "action": 1,
+      "dashboard": 1
+    },
+    "publicHosts": {
+      "top25Sightings": 2923,
+      "top1OfTop25": 0.3,
+      "top10OfTop25": 0.782,
+      "note": "Host names removed; scripts/mine.ts now reports only how concentrated hosts are."
+    }
+  },
+  "notIndexed": {
+    "addressOccurrences": 1125895,
+    "versusIndexedSightings": 20174,
+    "byPlace": {
+      "skipped:tool-output": 592572,
+      "skipped:approval-reviewer": 195902,
+      "skipped:request-copy": 147493,
+      "skipped:search-results": 64491,
+      "skipped:tool-input:exec": 45752,
+      "skipped:tool-input:Bash": 30203,
+      "skipped:compaction-summary": 23574,
+      "skipped:tool-input:Write": 16998,
+      "skipped:client-context": 7520,
+      "skipped:tool-input:Edit": 1035,
+      "skipped:tool-input:mcp": 200,
+      "skipped:tool-input:Monitor": 95,
+      "skipped:tool-input:CronCreate": 25,
+      "skipped:tool-input:Artifact": 12,
+      "skipped:tool-input:ArtifactData": 8,
+      "skipped:tool-input:ScheduleWakeup": 7,
+      "skipped:thinking": 7,
+      "skipped:tool-input:Skill": 1
+    },
+    "droppedNotAnAddress": 56
+  },
+  "visualWork": {
+    "dev-server": {
+      "count": 1320,
+      "sessions": 104,
+      "byApp": {
+        "claude-code": 999,
+        "codex": 321
+      }
+    },
+    "screenshot": {
+      "count": 438,
+      "sessions": 115,
+      "byApp": {
+        "claude-code": 51,
+        "codex": 387
+      }
+    },
+    "html-file": {
+      "count": 167,
+      "sessions": 44,
+      "byApp": {
+        "claude-code": 82,
+        "codex": 85
+      }
+    },
+    "artifact-publish": {
+      "count": 59,
+      "sessions": 12,
+      "byApp": {
+        "claude-code": 59
+      }
+    },
+    "svg-file": {
+      "count": 15,
+      "sessions": 4,
+      "byApp": {
+        "claude-code": 14,
+        "codex": 1
+      }
+    },
+    "skill:dataviz": {
+      "count": 8,
+      "sessions": 6,
+      "byApp": {
+        "claude-code": 8
+      }
+    },
+    "skill:artifact-diagramming": {
+      "count": 5,
+      "sessions": 2,
+      "byApp": {
+        "claude-code": 5
+      }
+    },
+    "chart": {
+      "count": 4,
+      "sessions": 1,
+      "byApp": {
+        "claude-code": 4
+      }
+    },
+    "claude-doc": {
+      "count": 4,
+      "sessions": 1,
+      "byApp": {
+        "claude-code": 4
+      }
+    },
+    "skill:docs": {
+      "count": 2,
+      "sessions": 1,
+      "byApp": {
+        "claude-code": 2
+      }
+    }
+  },
+  "daily": [
+    {
+      "day": "2026-11-05",
+      "automation": 1,
+      "all": 3,
+      "agent": 2
+    },
+    {
+      "day": "2026-11-06",
+      "agent": 61,
+      "all": 64,
+      "automation": 4
+    },
+    {
+      "day": "2026-11-07",
+      "agent": 47,
+      "all": 48,
+      "automation": 1
+    },
+    {
+      "day": "2026-11-08",
+      "automation": 5,
+      "all": 161,
+      "agent": 157
+    },
+    {
+      "day": "2026-11-09",
+      "agent": 116,
+      "all": 129,
+      "automation": 14,
+      "human": 2,
+      "humanSent": 2
+    },
+    {
+      "day": "2026-11-10",
+      "agent": 159,
+      "all": 164,
+      "human": 2,
+      "humanSent": 2,
+      "automation": 6
+    },
+    {
+      "day": "2026-11-11",
+      "agent": 139,
+      "all": 146,
+      "human": 2,
+      "humanSent": 2,
+      "automation": 9
+    },
+    {
+      "day": "2026-11-12",
+      "agent": 290,
+      "all": 297,
+      "human": 6,
+      "humanSent": 6,
+      "automation": 12
+    },
+    {
+      "day": "2026-11-13",
+      "agent": 172,
+      "all": 186,
+      "automation": 18,
+      "human": 10,
+      "humanSent": 10
+    },
+    {
+      "day": "2026-11-14",
+      "agent": 133,
+      "all": 133
+    },
+    {
+      "day": "2026-11-15",
+      "agent": 695,
+      "all": 704,
+      "human": 6,
+      "humanSent": 6,
+      "automation": 5
+    },
+    {
+      "day": "2026-11-16",
+      "agent": 1311,
+      "all": 1327,
+      "automation": 19,
+      "human": 9,
+      "humanSent": 9
+    },
+    {
+      "day": "2026-11-17",
+      "agent": 1836,
+      "all": 1837,
+      "human": 3,
+      "humanSent": 3
+    },
+    {
+      "day": "2026-11-18",
+      "agent": 1188,
+      "all": 1191,
+      "human": 2,
+      "humanSent": 2,
+      "automation": 2
+    },
+    {
+      "day": "2026-11-19",
+      "agent": 940,
+      "all": 943,
+      "automation": 3,
+      "human": 1,
+      "humanSent": 1
+    },
+    {
+      "day": "2026-11-20",
+      "agent": 569,
+      "all": 569,
+      "human": 7,
+      "humanSent": 7
+    },
+    {
+      "day": "2026-11-21",
+      "agent": 483,
+      "all": 484,
+      "human": 3,
+      "humanSent": 3
+    },
+    {
+      "day": "2026-11-22",
+      "agent": 516,
+      "all": 516,
+      "human": 1,
+      "humanSent": 1
+    },
+    {
+      "day": "2026-11-23",
+      "agent": 374,
+      "all": 374,
+      "human": 3,
+      "humanSent": 3
+    },
+    {
+      "day": "2026-11-24",
+      "agent": 608,
+      "all": 611,
+      "automation": 1,
+      "human": 3,
+      "humanSent": 3
+    },
+    {
+      "day": "2026-11-25",
+      "agent": 323,
+      "all": 323,
+      "human": 1,
+      "humanSent": 1
+    },
+    {
+      "day": "2026-11-26",
+      "agent": 258,
+      "all": 258
+    },
+    {
+      "day": "2026-11-27",
+      "agent": 581,
+      "all": 582,
+      "human": 3,
+      "humanSent": 3
+    },
+    {
+      "day": "2026-11-28",
+      "agent": 369,
+      "all": 370,
+      "human": 2,
+      "humanSent": 2,
+      "automation": 1
+    },
+    {
+      "day": "2026-11-29",
+      "agent": 127,
+      "all": 127
+    },
+    {
+      "day": "2026-11-30",
+      "agent": 269,
+      "all": 269
+    }
+  ]
+}
