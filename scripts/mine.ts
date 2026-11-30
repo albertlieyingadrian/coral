@@ -1,5 +1,5 @@
 /**
- * Evidence for the Links design: what addresses already pass through this Mac's agent
+ * Evidence for the Sponge design: what addresses already pass through this Mac's agent
  * transcripts, who wrote them, how often they come back, and how much of it is work noise.
  *
  * Output is aggregates only: counts, kinds, model families and public hosts. It never prints
@@ -9,13 +9,13 @@
  */
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { loadConfig } from "../apps/links/src/config.ts";
-import { Collector } from "../apps/links/src/extract/collect.ts";
-import { claudeEntry, claudeLineWanted } from "../apps/links/src/extract/claude.ts";
-import { codexEntry, codexLineWanted, type CodexState } from "../apps/links/src/extract/codex.ts";
-import { readLines } from "../apps/links/src/extract/lines.ts";
-import { discoverRoots, listTranscripts } from "../apps/links/src/roots.ts";
-import { canonicalize, classify, noiseReason } from "../apps/links/src/url.ts";
+import { loadConfig } from "../apps/sponge/src/config.ts";
+import { Collector } from "../apps/sponge/src/extract/collect.ts";
+import { claudeEntry, claudeLineWanted } from "../apps/sponge/src/extract/claude.ts";
+import { codexEntry, codexLineWanted, type CodexState } from "../apps/sponge/src/extract/codex.ts";
+import { readLines } from "../apps/sponge/src/extract/lines.ts";
+import { discoverRoots, listTranscripts } from "../apps/sponge/src/roots.ts";
+import { canonicalize, classify, noiseReason } from "../apps/sponge/src/url.ts";
 
 const { values } = parseArgs({ options: { days: { type: "string", default: "60" }, out: { type: "string" } } });
 const days = Number(values.days);

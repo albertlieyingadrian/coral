@@ -14,11 +14,14 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
 
+/** Built page files by path, such as `index.html` and `app.js`, for a program that carries its page inside it. */
+export type Assets = Readonly<Record<string, Uint8Array<ArrayBuffer>>>;
+
 export interface LocalApp {
   /** Handle an API call; `path` is relative to the secret prefix, e.g. `/api/links`. Return null for 404. */
   api(request: Request, path: string, url: URL): Response | null | Promise<Response | null>;
-  /** Folder of built page assets served at the prefix; `index.html` answers `/`. */
-  assets?: string;
+  /** The built page served at the prefix, as a folder or as files in memory; `index.html` answers `/`. */
+  assets?: string | Assets;
 }
 
 export interface ServeOptions {
@@ -101,10 +104,18 @@ export function serveLocal(app: LocalApp, options: ServeOptions = {}): Served {
       if (!app.assets) return deny(404);
       if (url.pathname === prefix) return new Response(null, { status: 308, headers: headers(csp, { Location: prefix + "/" }) });
       const rel = path === "/" ? "index.html" : decodeURIComponent(path.slice(1));
-      const file = normalize(join(app.assets, rel));
-      if (!file.startsWith(normalize(app.assets) + sep) || !existsSync(file) || !statSync(file).isFile()) return deny(404);
-      return new Response(readFileSync(file), {
-        headers: headers(csp, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": rel === "index.html" ? "no-store" : "private, max-age=60" }),
+      let body: Blob | Uint8Array<ArrayBuffer>;
+      if (typeof app.assets === "string") {
+        const file = normalize(join(app.assets, rel));
+        if (!file.startsWith(normalize(app.assets) + sep) || !existsSync(file) || !statSync(file).isFile()) return deny(404);
+        body = new Blob([readFileSync(file)]);
+      } else {
+        const found = Object.hasOwn(app.assets, rel) ? app.assets[rel] : undefined;
+        if (!found) return deny(404);
+        body = found;
+      }
+      return new Response(body, {
+        headers: headers(csp, { "Content-Type": TYPES[extname(rel)] ?? "application/octet-stream", "Cache-Control": rel === "index.html" ? "no-store" : "private, max-age=60" }),
       });
     },
   });

@@ -1,5 +1,5 @@
 /**
- * The Links store: one SQLite file shared by every session on this device.
+ * The Sponge store: one SQLite file shared by every session on this device.
  *
  * - `sightings` is append-only. Rows are never edited; a sighting id is derived from its source,
  *   so indexing the same transcript twice, or merging another device's copy, adds nothing new.
@@ -9,6 +9,8 @@
  * - Retention (retention.ts) drops sightings by a tier each one carries from the moment it is
  *   written. Writes skip what is already past its time, and `prune` removes what has aged out
  *   since, so a store that was rebuilt, read in pieces or merged from devices holds the same rows.
+ * - `searches` and `feedback` record what agents and people looked for and whether it helped
+ *   (feedback.ts). Rows are written once; unjudged searches leave with the research window.
  */
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
@@ -120,6 +122,45 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE sightings ADD COLUMN tier TEXT;
         CREATE INDEX sightings_tier ON sightings(tier, at);
         CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+      `);
+    },
+  },
+  {
+    version: 3,
+    up(db) {
+      // What was searched and what came back, and what agents and people said about it
+      // (feedback.ts). Adds two empty tables and changes nothing else.
+      db.exec(`
+        CREATE TABLE searches (
+          id TEXT PRIMARY KEY,
+          at TEXT NOT NULL,
+          by_kind TEXT NOT NULL,
+          app TEXT,
+          session TEXT,
+          command TEXT NOT NULL,
+          query TEXT NOT NULL,
+          filters TEXT NOT NULL,
+          results TEXT NOT NULL
+        );
+        CREATE INDEX searches_at ON searches(at);
+        CREATE TABLE feedback (
+          id TEXT PRIMARY KEY,
+          at TEXT NOT NULL,
+          search TEXT,
+          verdict TEXT NOT NULL,
+          keys TEXT NOT NULL,
+          noise TEXT NOT NULL,
+          found TEXT,
+          found_key TEXT,
+          found_seen TEXT,
+          found_rank INTEGER,
+          note TEXT,
+          by_kind TEXT NOT NULL,
+          app TEXT,
+          session TEXT
+        );
+        CREATE INDEX feedback_search ON feedback(search);
+        CREATE INDEX feedback_at ON feedback(at);
       `);
     },
   },
@@ -253,6 +294,8 @@ export interface PruneResult {
   sightings: number;
   /** Links that no longer have any sighting, so they left every view. */
   links: number;
+  /** Searches nobody said anything about, once older than the research window (feedback.ts). */
+  searches: number;
 }
 
 /** A full prune runs at most this often from indexing; writes never add what is already expired. */
@@ -385,9 +428,13 @@ export class LinksStore {
         }
       }
       const after = (this.db.query("SELECT count(*) AS n FROM links").get() as { n: number }).n;
+      // A search someone judged stays, as a test case for ranking changes; the rest go with research.
+      const searches = this.db
+        .query("DELETE FROM searches WHERE at < ? AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.search = searches.id)")
+        .run(cutoff(now, r.researchDays)).changes;
       if (!options.dryRun) this.setMeta("pruned_at", now.toISOString());
       this.db.exec(options.dryRun ? "ROLLBACK" : "COMMIT");
-      return { sightings: gone.length, links: before - after };
+      return { sightings: gone.length, links: before - after, searches };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -582,7 +629,7 @@ export class LinksStore {
     }));
   }
 
-  stats(): { sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number } {
+  stats(): { sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number; searches: number; feedback: number } {
     const one = (sql: string) => (this.db.query(sql).get() as { n: number }).n;
     const tiers = Object.fromEntries(TIERS.map((t) => [t, 0])) as Record<Tier, number>;
     for (const r of this.db.query("SELECT tier, count(*) AS n FROM sightings GROUP BY tier").all() as { tier: Tier; n: number }[]) tiers[r.tier] = r.n;
@@ -594,6 +641,8 @@ export class LinksStore {
       sessions: one("SELECT count(*) AS n FROM sessions"),
       files: one("SELECT count(*) AS n FROM files"),
       marks: one("SELECT count(*) AS n FROM marks"),
+      searches: one("SELECT count(*) AS n FROM searches"),
+      feedback: one("SELECT count(*) AS n FROM feedback"),
     };
   }
 
@@ -607,6 +656,8 @@ export class LinksStore {
     }
     for (const r of this.db.query("SELECT * FROM marks ORDER BY stamp").iterate() as Iterable<any>) yield JSON.stringify({ t: "mark", ...r });
     for (const r of this.db.query("SELECT * FROM sessions ORDER BY id").iterate() as Iterable<any>) yield JSON.stringify({ t: "session", ...r });
+    for (const r of this.db.query("SELECT * FROM searches ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "search", ...r });
+    for (const r of this.db.query("SELECT * FROM feedback ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "feedback", ...r });
   }
 
   /**
@@ -643,6 +694,11 @@ export class LinksStore {
           }
         } else if (r.t === "session") {
           this.upsertSession({ id: r.id, source: r.source, title: r.title ?? undefined, authoritativeTitle: !!r.title_final, project: r.project ?? undefined, device: r.device, firstAt: r.first_at ?? undefined, lastAt: r.last_at ?? undefined });
+        } else if (r.t === "search" || r.t === "feedback") {
+          // Both are written once and never changed, so the first copy of an id is the only one.
+          const table = r.t === "search" ? "searches" : "feedback";
+          const columns = (r.t === "search" ? SEARCH_COLUMNS : FEEDBACK_COLUMNS).filter((c) => r[c] !== undefined);
+          this.db.query(`INSERT OR IGNORE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => r[c]));
         }
       }
       for (const key of touched) this.recompute(key);
@@ -652,6 +708,9 @@ export class LinksStore {
     return { sightings, marks };
   }
 }
+
+const SEARCH_COLUMNS = ["id", "at", "by_kind", "app", "session", "command", "query", "filters", "results"];
+const FEEDBACK_COLUMNS = ["id", "at", "search", "verdict", "keys", "noise", "found", "found_key", "found_seen", "found_rank", "note", "by_kind", "app", "session"];
 
 /**
  * Links in the reading list: anything saved, and what people and agents sent that is not work

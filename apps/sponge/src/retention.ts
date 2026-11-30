@@ -1,5 +1,5 @@
 /**
- * How long Links keeps what it reads.
+ * How long Sponge keeps what it reads.
  *
  * Every sighting gets a tier from the sighting alone (who wrote it, how, and what kind of address
  * it names), never from other rows. So each device, each rebuild and each merge keeps the same

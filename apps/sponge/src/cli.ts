@@ -1,34 +1,49 @@
 #!/usr/bin/env bun
 /**
- * oh-links: the reading list every session on this Mac shares.
+ * oh-sponge: the reading list every session on this Mac shares.
  */
+import type { Assets } from "@hraness/coral/serve";
 import { createReadStream, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.ts";
+import { SEARCH_ID, TRIAL, formatReport, getSearch, recordFeedback, recordSearch, report, type Verdict, type Who } from "./feedback.ts";
 import { indexTranscripts } from "./indexer.ts";
 import { count, list, search, snippet, terms, VIEWS, type Hit, type Query, type View } from "./search.ts";
 import { LinksStore, authorName } from "./store.ts";
 import type { Principal } from "./types.ts";
 import { canonicalize } from "./url.ts";
 
-export const DB_PATH = process.env.OH_LINKS_DB ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "oh", "links", "links.sqlite");
+import pkg from "../package.json" with { type: "json" };
 
-const HELP = `oh-links — one reading list for every session on this Mac: the links people
+/** Set by the compile step (src/build.ts) to the commit it was built from. */
+declare const SPONGE_REVISION: string | undefined;
+export const VERSION = `${pkg.version}${typeof SPONGE_REVISION === "string" ? ` (${SPONGE_REVISION})` : " (source)"}`;
+
+export const DB_PATH = process.env.OH_SPONGE_DB ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "oh", "sponge", "sponge.sqlite");
+
+const HELP = `oh-sponge — one reading list for every session on this Mac: the links people
 and agents sent, opened and saved, with who, when and what was said around them.
 
-  oh-links search WORDS…       Find links by title, address or the conversation around them
-  oh-links recent              The reading list, newest first
-  oh-links show URL            Who sent or opened one link, when, and what was said
-  oh-links add URL             Save a link   [--note TEXT] [--title TEXT] [--by human]
-  oh-links archive URL         Take a link off the reading list (unarchive URL puts it back)
-  oh-links rename URL TITLE    Give a link a better title
-  oh-links index               Read new transcript lines now   [--all] [--rebuild-derived]
-  oh-links serve               Start the reading-list page on 127.0.0.1   [--port N] [--json]
-  oh-links prune               Drop what the retention rules no longer keep   [--dry-run]
-  oh-links stats | export [FILE] | import FILE
+  oh-sponge search WORDS…       Find links by title, address or the conversation around them
+  oh-sponge recent              The reading list, newest first
+  oh-sponge show URL            Who sent or opened one link, when, and what was said
+  oh-sponge add URL             Save a link   [--note TEXT] [--title TEXT] [--by human]
+  oh-sponge archive URL         Take a link off the reading list (unarchive URL puts it back)
+  oh-sponge rename URL TITLE    Give a link a better title
+  oh-sponge index               Read new transcript lines now   [--all] [--rebuild-derived]
+  oh-sponge serve               Start the reading-list page on 127.0.0.1   [--port N] [--json]
+  oh-sponge prune               Drop what the retention rules no longer keep   [--dry-run]
+  oh-sponge stats | export [FILE] | import FILE
+
+Say how a search went. Every search and recent prints an id such as s7k2m9p:
+  oh-sponge feedback ID N…      Result N was what you needed
+  oh-sponge feedback ID none    None was   [--found URL]  where the answer turned out to be
+      add to either: --noise N,…  results that should not have come up;  --note TEXT
+  oh-sponge feedback --note TEXT   Anything else about Sponge
+  oh-sponge report              How the trial is going: finds, misses, store size   [--since 7d] [--json]
 
 Filters for search and recent:
   --by human|agent|automation  Only links a person / an agent / an automation sent, saved or opened
@@ -41,7 +56,7 @@ Filters for search and recent:
 
 search and recent read new transcript lines first (up to about 2 seconds); --no-index skips that.
 
-What is kept (change the days under "retention" in ~/.config/oh/links.json):
+What is kept (change the days under "retention" in ~/.config/oh/sponge.json):
   for good   anything saved, what you sent, and what agents sent you
   14 days    your own work and other noise: your PRs, CI, previews, dashboards, your sites,
              local servers, even when you sent them (save one to keep it)
@@ -78,7 +93,13 @@ export function when(iso: string, now = Date.now()): string {
 export function caller(env = process.env): { by: Principal; session?: string } {
   if (env.CLAUDECODE === "1" || env.CLAUDE_CODE_SESSION_ID) return { by: { kind: "agent", provider: "anthropic", app: "claude-code" }, session: env.CLAUDE_CODE_SESSION_ID };
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_SESSION_ID) return { by: { kind: "agent", provider: "openai", app: "codex" }, session: env.CODEX_THREAD_ID ?? env.CODEX_SESSION_ID };
-  return { by: { kind: "human", app: "oh-links" } };
+  return { by: { kind: "human", app: "oh-sponge" } };
+}
+
+/** The caller, as feedback records it. */
+function who(): Who {
+  const c = caller();
+  return { kind: c.by.kind, app: c.by.app, session: c.session };
 }
 
 export function formatHit(h: Hit, i: number, words: string[] = []): string {
@@ -120,10 +141,10 @@ async function freshen(store: LinksStore, budgetMs: number, quiet: boolean): Pro
   const first = store.stats().files === 0;
   const r = await indexTranscripts(store, { sinceMs: Date.now() - config.backfillDays * 864e5, budgetMs });
   if (!quiet && (r.remaining > 0 || first))
-    console.error(`(${r.remaining} transcripts not read yet${first ? "; this is the first run" : ""}. Run \`oh-links index\` once to read them all.)`);
+    console.error(`(${r.remaining} transcripts not read yet${first ? "; this is the first run" : ""}. Run \`oh-sponge index\` once to read them all.)`);
 }
 
-export async function main(argv = process.argv.slice(2)): Promise<number> {
+export async function main(argv = process.argv.slice(2), options: { assets?: Assets } = {}): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -131,9 +152,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       by: { type: "string" }, view: { type: "string" }, kind: { type: "string" }, site: { type: "string" }, since: { type: "string" },
       limit: { type: "string" }, json: { type: "boolean" }, "no-index": { type: "boolean" }, note: { type: "string" }, title: { type: "string" },
       port: { type: "string" }, all: { type: "boolean" }, "rebuild-derived": { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" }, quiet: { type: "boolean", short: "q" },
+      found: { type: "string" }, noise: { type: "string" }, version: { type: "boolean" },
     },
   });
   const [command, ...rest] = positionals;
+  if (values.version || command === "version") {
+    console.log(`oh-sponge ${VERSION}`);
+    return 0;
+  }
   if (!command || values.help || command === "help") {
     console.log(HELP);
     return 0;
@@ -155,15 +181,31 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       case "recent": {
         if (!values["no-index"]) await freshen(store, 2000, !!values.quiet || !!values.json);
         const text = command === "search" ? rest.join(" ") : "";
-        if (command === "search" && !text.trim()) throw new Error("search needs words: oh-links search bun sqlite fts");
-        const hits = command === "search" ? search(store, { ...q, text }) : list(store, { ...q, view: q.view ?? "reading" });
+        if (command === "search" && !text.trim()) throw new Error("search needs words: oh-sponge search bun sqlite fts");
+        const view = command === "recent" ? (q.view ?? "reading") : q.view;
+        const hits = command === "search" ? search(store, { ...q, text }) : list(store, { ...q, view });
         const words = terms(text);
-        if (values.json) console.log(JSON.stringify(hits.map((h) => hitJson(h, words)), null, 2));
-        else if (!hits.length) console.log(command === "search" ? `No links match “${text}”. Try fewer or different words, or --view all.` : "Nothing here yet.");
+        let id: string | undefined;
+        try {
+          id = recordSearch(store, { by: who(), command, query: text, filters: { view, by: q.by, kinds: q.kinds, host: q.host, since: q.since }, results: hits.map((h) => h.link.key) });
+        } catch (error) {
+          if (!values.quiet) console.error(`(This search was not recorded: ${error instanceof Error ? error.message : error})`);
+        }
+        if (values.json) {
+          console.log(JSON.stringify({ search: id ?? null, hits: hits.map((h) => hitJson(h, words)) }, null, 2));
+          return 0;
+        }
+        if (!hits.length) console.log(command === "search" ? `No links match “${text}”. Try fewer or different words, or --view all.` : "Nothing here yet.");
         else {
           console.log(hits.map((h, i) => formatHit(h, i + 1, words)).join("\n\n"));
-          if (command === "recent") console.log(`\n${count(store, { ...q, view: q.view ?? "reading" })} in this view.`);
+          if (command === "recent") console.log(`\n${count(store, { ...q, view })} in this view.`);
         }
+        if (id)
+          console.log(
+            hits.length
+              ? `\nSearch ${id}. Once you know, say how it went: \`oh-sponge feedback ${id} N\` if result N was what you needed, or \`oh-sponge feedback ${id} none --found URL\` with where the answer was.`
+              : `\nSearch ${id}. If you find it elsewhere: \`oh-sponge feedback ${id} none --found URL\`.`,
+          );
         return 0;
       }
       case "show": {
@@ -189,7 +231,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       case "add": {
         const url = rest[0];
-        if (!url) throw new Error("add needs an address: oh-links add https://… --note 'why it matters'");
+        if (!url) throw new Error("add needs an address: oh-sponge add https://… --note 'why it matters'");
         const who = caller();
         const by: Principal = values.by === "human" && who.by.kind === "agent" ? { kind: "human", via: "relay", app: who.by.app } : who.by;
         const s = store.save({ url, note: values.note, title: values.title, by, session: who.session, project: process.cwd(), source: "cli" });
@@ -227,6 +269,52 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         console.log(`Read ${(r.bytes / 1e6).toFixed(1)} MB from ${r.files} transcripts in ${r.seconds.toFixed(1)} s: ${r.added} new sightings. ${s.links} links, ${s.readingList} on the reading list.`);
         return 0;
       }
+      case "feedback": {
+        const [first, ...more] = rest;
+        const id = first && SEARCH_ID.test(first.toLowerCase()) ? first.toLowerCase() : undefined;
+        if (first && !id && first !== "none" && !/^\d/.test(first)) throw new Error(`${first} is not a search id. Use the id printed under the results, like s7k2m9p.`);
+        const tokens = id ? more : rest;
+        const s = id ? getSearch(store, id) : null;
+        if (id && !s) throw new Error(`No search ${id} in this store. Use the id printed under the results.`);
+        const none = tokens.includes("none");
+        const numbers = tokens.filter((t) => t !== "none").flatMap((t) => t.split(",")).map((t) => t.trim()).filter(Boolean);
+        const noiseNumbers = values.noise?.split(",").map((t) => t.trim()).filter(Boolean) ?? [];
+        if (!s && (numbers.length || none || noiseNumbers.length || values.found))
+          throw new Error("Result numbers, none, --noise and --found need the search id first: oh-sponge feedback s7k2m9p 2");
+        const pick = (n: string) => {
+          const i = Number(n);
+          if (!Number.isInteger(i) || i < 1 || i > s!.results.length)
+            throw new Error(`Search ${s!.id} showed ${s!.results.length} result${s!.results.length === 1 ? "" : "s"}; ${n} is not one of them.`);
+          return s!.results[i - 1]!;
+        };
+        const keys = numbers.map(pick);
+        const noise = noiseNumbers.map(pick);
+        if (keys.length && (none || values.found)) throw new Error("Give the result numbers that helped, or none, not both.");
+        const verdict: Verdict = keys.length ? "helped" : none || values.found ? "missed" : "note";
+        if (verdict === "note" && !noise.length && !values.note?.trim()) throw new Error("feedback needs result numbers, none, --noise or --note. See oh-sponge help.");
+        const r = recordFeedback(store, { search: s?.id, verdict, keys, noise, found: values.found, note: values.note, by: who() });
+        if (values.json) {
+          console.log(JSON.stringify(r));
+          return 0;
+        }
+        const said =
+          verdict === "helped" ? `result ${numbers.join(", ")} ${numbers.length > 1 ? "were" : "was"} what you needed`
+          : verdict === "missed" ? `none of the results was what you needed${values.found ? `; it was ${canonicalize(values.found)?.url}` : ""}`
+          : noise.length ? `result ${noiseNumbers.join(", ")} should not have come up` : "your note";
+        const placed =
+          r.where === "in Sponge" ? ` Sponge had it before your search${r.rank ? ` and ranked it ${r.rank}` : ", but this search doesn't bring it up"}.`
+          : r.where === "not in Sponge yet" ? " Sponge hadn't seen it before your search." : "";
+        console.log(r.added ? `Recorded: ${said}.${placed}` : `Already recorded: ${said}.`);
+        return 0;
+      }
+      case "report": {
+        const config = loadConfig();
+        const start = config.trial?.start;
+        const from = since(values.since) ?? (start ? new Date(start).toISOString() : new Date(Date.now() - TRIAL.days * 864e5).toISOString());
+        const r = report(store, { since: from, trialStart: start });
+        console.log(values.json ? JSON.stringify(r, null, 2) : formatReport(r));
+        return 0;
+      }
       case "stats": {
         console.log(JSON.stringify({ ...store.stats(), retention: store.retention, device: store.device, db: DB_PATH }, null, 2));
         return 0;
@@ -234,7 +322,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       case "prune": {
         const r = store.prune({ dryRun: !!values["dry-run"] });
         if (values.json) console.log(JSON.stringify(r));
-        else console.log(`${values["dry-run"] ? "Would drop" : "Dropped"} ${r.sightings} sightings; ${r.links} links ${values["dry-run"] ? "would leave" : "left"} the store.`);
+        else console.log(`${values["dry-run"] ? "Would drop" : "Dropped"} ${r.sightings} sightings and ${r.searches} old searches nobody judged; ${r.links} links ${values["dry-run"] ? "would leave" : "left"} the store.`);
         return 0;
       }
       case "export": {
@@ -254,9 +342,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       case "serve": {
         const { serveLinks } = await import("./server.ts");
         const config = loadConfig();
-        const served = await serveLinks(store, { port: values.port ? Number(values.port) : undefined, index: { sinceMs: Date.now() - config.backfillDays * 864e5 } });
+        const served = await serveLinks(store, { port: values.port ? Number(values.port) : undefined, assets: options.assets, index: { sinceMs: Date.now() - config.backfillDays * 864e5 } });
         if (values.json) console.log(JSON.stringify({ url: served.url, port: served.port }));
-        else console.log(`Links is at ${served.url}\nStop with Control-C.`);
+        else console.log(`Sponge is at ${served.url}\nStop with Control-C.`);
         await new Promise<void>((resolve) => {
           const stop = () => {
             served.stop();

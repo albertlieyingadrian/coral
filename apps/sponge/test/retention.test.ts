@@ -29,7 +29,7 @@ const DUCKDB = "https://duckdb.org/docs/stable/sql/introduction";
 
 async function storeAt(now: Date, name = "store") {
   const dir = fresh();
-  const store = new LinksStore(join(dir, name, "links.sqlite"), OWNER, { now: () => now });
+  const store = new LinksStore(join(dir, name, "sponge.sqlite"), OWNER, { now: () => now });
   const home = join(dir, "home");
   await indexTranscripts(store, { roots: writeFixture(home) });
   return { store, home };
@@ -92,7 +92,7 @@ describe("pruning", () => {
     expect(work()).not.toContain(key(PR));
     expect(reading()).toEqual(expect.arrayContaining([key(BUN), key("https://arxiv.org/abs/2401.00001"), key("https://www.youtube.com/watch?v=dQw4w9WgXcQ")]));
     expect(store.resolve(DUCKDB)).not.toBeNull(); // research lasts 30 days
-    expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, links: 0 }); // pruning twice is pruning once
+    expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, links: 0, searches: 0 }); // pruning twice is pruning once
     // The search index was merged, so the pruned rows' words are gone from disk too.
     expect(store.db.query("SELECT value FROM meta WHERE name = 'compacted_at'").get()).toEqual({ value: later(15).toISOString() });
     store.close();
@@ -140,7 +140,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
 
     // A device that merges an export made before the prune ends with the same rows.
     const dir = fresh();
-    const merged = new LinksStore(join(dir, "merged", "links.sqlite"), OWNER, { now: () => later(31) });
+    const merged = new LinksStore(join(dir, "merged", "sponge.sqlite"), OWNER, { now: () => later(31) });
     merged.importLines(unpruned);
     expect(rows(merged)).toEqual(rows(early.store));
     for (const s of [late.store, early.store, merged]) s.close();
@@ -148,7 +148,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
 
   test("links and tiers are derived again when the owner's settings change, as a fresh store would derive them", async () => {
     const dir = fresh();
-    const path = join(dir, "store", "links.sqlite");
+    const path = join(dir, "store", "sponge.sqlite");
     const home = join(dir, "home");
     const store = new LinksStore(path, OWNER, AT_FIXTURE);
     await indexTranscripts(store, { roots: writeFixture(home) });
@@ -160,7 +160,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
     const other = new LinksStore(path, nobody, AT_FIXTURE);
     expect(tiersOf(other, PR)).toEqual(["human:sent:keep"]); // no longer the owner's own work
     expect(other.resolve(PR)!.own).toBe(0);
-    const freshOther = new LinksStore(join(dir, "fresh", "links.sqlite"), nobody, AT_FIXTURE);
+    const freshOther = new LinksStore(join(dir, "fresh", "sponge.sqlite"), nobody, AT_FIXTURE);
     await indexTranscripts(freshOther, { roots: roots(home) });
     expect(rows(other)).toEqual(rows(freshOther));
     for (const s of [other, freshOther]) s.close();
@@ -172,7 +172,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
 
   test("the search indexes are rebuilt when the words they were built with may have changed", async () => {
     const dir = fresh();
-    const path = join(dir, "store", "links.sqlite");
+    const path = join(dir, "store", "sponge.sqlite");
     const store = new LinksStore(path, OWNER, AT_FIXTURE);
     await indexTranscripts(store, { roots: writeFixture(join(dir, "home")) });
     const before = rows(store);
@@ -189,7 +189,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
 describe("read positions", () => {
   test("are forgotten for transcripts that are gone or older than the window read", async () => {
     const dir = fresh();
-    const store = new LinksStore(join(dir, "store", "links.sqlite"), OWNER, AT_FIXTURE);
+    const store = new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, AT_FIXTURE);
     const home = join(dir, "home");
     const r = writeFixture(home);
     await indexTranscripts(store, { roots: r });

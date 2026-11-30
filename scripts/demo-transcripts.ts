@@ -3,9 +3,9 @@
  * No line comes from a real session; the people are "you" and the agents. Times are relative to
  * `now`, so "last week" stays last week.
  *
- *   bun scripts/demo-transcripts.ts DIR     then  OH_LINKS_TRANSCRIPTS=DIR OH_LINKS_DB=… oh-links index
+ *   bun scripts/demo-transcripts.ts DIR     then  OH_SPONGE_TRANSCRIPTS=DIR OH_SPONGE_DB=… oh-sponge index
  *
- * The layout is DIR/claude/projects and DIR/codex/sessions (see OH_LINKS_TRANSCRIPTS in roots.ts).
+ * The layout is DIR/claude/projects and DIR/codex/sessions (see OH_SPONGE_TRANSCRIPTS in roots.ts).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

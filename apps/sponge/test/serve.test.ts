@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { json, serveLocal } from "@hraness/coral/serve";
 import { caller } from "../src/cli.ts";
 import { indexTranscripts } from "../src/indexer.ts";
+import { getSearch, report } from "../src/feedback.ts";
+import { search } from "../src/search.ts";
 import { linksApi } from "../src/server.ts";
 import { LinksStore } from "../src/store.ts";
 import { AT_FIXTURE, OWNER, tempDir, writeFixture } from "./fixture.ts";
@@ -99,7 +101,7 @@ describe("the local server", () => {
 
 describe("the links API", () => {
   test("lists, saves and archives", async () => {
-    const store = new LinksStore(join(dir, "store", "links.sqlite"), OWNER, AT_FIXTURE);
+    const store = new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, AT_FIXTURE);
     await indexTranscripts(store, { roots: writeFixture(join(dir, "home")) });
     const s = serveLocal({ api: linksApi(store) });
     try {
@@ -118,6 +120,33 @@ describe("the links API", () => {
       expect((await post("/api/mark", { key: k, field: "nonsense", value: 1 })).status).toBe(400);
       expect((await post("/api/save", { url: "javascript:alert(1)" })).status).toBe(400);
       expect((await get("/api/links?view=archived")).hits.map((h: any) => h.link.key)).toContain(k);
+    } finally {
+      s.stop();
+      store.close();
+    }
+  });
+});
+
+describe("opening a result from the page", () => {
+  test("after a search counts as one find, however many results are opened; from a list it counts as reading", async () => {
+    const store = new LinksStore(join(dir, "opened", "sponge.sqlite"), OWNER, AT_FIXTURE);
+    await indexTranscripts(store, { roots: writeFixture(join(dir, "opened-home")) });
+    const s = serveLocal({ api: linksApi(store) });
+    try {
+      const post = (body: unknown) =>
+        raw(s.port, [`POST /${s.secret}/api/opened HTTP/1.1`, `Host: 127.0.0.1:${s.port}`, `Origin: http://127.0.0.1:${s.port}`, "Content-Type: application/json"], JSON.stringify(body));
+      const hits = search(store, { text: "checkpoint" }).map((h) => h.link.key);
+      const filters = { view: "all", kinds: ["docs", 7], by: "nobody" };
+      const first = await post({ key: hits[0], query: " checkpoint ", filters, shown: hits });
+      expect(first.status).toBe(200);
+      const id = JSON.parse(first.body).search;
+      expect(getSearch(store, id)).toMatchObject({ by: { kind: "human", app: "panel" }, command: "page", query: "checkpoint", filters: { view: "all", kinds: ["docs"] }, results: hits });
+      expect(JSON.parse((await post({ key: hits[1], query: "checkpoint", filters, shown: hits, search: id })).body).search).toBe(id);
+      expect(JSON.parse((await post({ key: hits[0] })).body).search).toBeNull();
+      expect((await post({ key: "https://not-in-the-store.example/" })).status).toBe(404);
+      const r = report(store, { since: "2026-11-01T00:00:00.000Z" });
+      expect(r.people).toMatchObject({ searches: 1, opened: 3, openedFromSearch: 1, openedFromList: 1 });
+      expect(r.finds).toBe(1);
     } finally {
       s.stop();
       store.close();

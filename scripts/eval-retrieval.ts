@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Held-out known-item retrieval on the owner's own Links store. Prints aggregates only.
+ * Held-out known-item retrieval on the owner's own Sponge store. Prints aggregates only.
  *
  * For a link seen in two or more sessions, take a later sighting as "the moment someone looks
  * for it". Build a short query from the words written around the link at that moment (never
@@ -18,9 +18,9 @@
  */
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { loadConfig } from "../apps/links/src/config.ts";
-import { search, terms } from "../apps/links/src/search.ts";
-import { LinksStore, READING_LIST, addressWords } from "../apps/links/src/store.ts";
+import { loadConfig } from "../apps/sponge/src/config.ts";
+import { search, terms } from "../apps/sponge/src/search.ts";
+import { LinksStore, READING_LIST, addressWords } from "../apps/sponge/src/store.ts";
 
 const { values } = parseArgs({
   options: {
@@ -41,7 +41,7 @@ function rng(seed: number) {
 }
 
 if (!values.db) {
-  console.error("Pass --db with a copy of a Links store: opening a store can upgrade and prune it.");
+  console.error("Pass --db with a copy of a Sponge store: opening a store can upgrade and prune it.");
   process.exit(2);
 }
 const store = new LinksStore(values.db, loadConfig().owner);

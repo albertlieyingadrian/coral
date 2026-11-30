@@ -29,11 +29,11 @@ export function rootsIn(dir: string): Root[] {
  * `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and each account folder a launcher keeps under
  * `~/.local/state/diocles`.
  *
- * `OH_LINKS_TRANSCRIPTS` replaces all of them with one folder laid out as `claude/projects` and
+ * `OH_SPONGE_TRANSCRIPTS` replaces all of them with one folder laid out as `claude/projects` and
  * `codex/sessions`, so a test or a demo store never reads the real ones.
  */
 export function discoverRoots(home = homedir(), env: Record<string, string | undefined> = process.env): Root[] {
-  const only = env.OH_LINKS_TRANSCRIPTS;
+  const only = env.OH_SPONGE_TRANSCRIPTS;
   const candidates: Root[] = only
     ? rootsIn(only)
     : [

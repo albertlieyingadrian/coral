@@ -22,7 +22,7 @@ const key = (url: string) => canonicalize(url)!.key;
 
 async function indexedStore(): Promise<{ store: LinksStore; dir: string; db: string }> {
   const dir = fresh();
-  const db = join(dir, "store", "links.sqlite");
+  const db = join(dir, "store", "sponge.sqlite");
   const store = new LinksStore(db, OWNER, AT_FIXTURE);
   await indexTranscripts(store, { roots: writeFixture(join(dir, "home")) });
   return { store, dir, db };
@@ -169,7 +169,7 @@ describe("no credential reaches the store", () => {
 });
 
 describe("which transcripts are read", () => {
-  test("OH_LINKS_TRANSCRIPTS replaces every real folder, including the ones the environment names", () => {
+  test("OH_SPONGE_TRANSCRIPTS replaces every real folder, including the ones the environment names", () => {
     const dir = tempDir();
     const home = join(dir, "home");
     mkdirSync(join(home, ".claude", "projects"), { recursive: true });
@@ -178,7 +178,7 @@ describe("which transcripts are read", () => {
     writeFixture(demo);
     const env = { CLAUDE_CONFIG_DIR: join(dir, "account"), CODEX_HOME: join(dir, "codex-home") };
     expect(discoverRoots(home, env).map((r) => r.path)).toEqual([realpathSync(join(home, ".claude", "projects")), realpathSync(join(dir, "account", "projects"))]);
-    expect(discoverRoots(home, { ...env, OH_LINKS_TRANSCRIPTS: demo })).toEqual(roots(realpathSync(demo)));
+    expect(discoverRoots(home, { ...env, OH_SPONGE_TRANSCRIPTS: demo })).toEqual(roots(realpathSync(demo)));
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -188,7 +188,7 @@ describe("reading in pieces gives the same store as reading once", () => {
     const once = await indexedStore();
 
     const dir = fresh();
-    const store = new LinksStore(join(dir, "store", "links.sqlite"), OWNER, AT_FIXTURE);
+    const store = new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, AT_FIXTURE);
     const home = join(dir, "home");
     const files = fixtureFiles();
     // First pass: each file holds its first half and half of the next line, with no newline yet.
@@ -216,7 +216,7 @@ describe("reading in pieces gives the same store as reading once", () => {
 
   test("a transcript replaced by a new file is read again from the start", async () => {
     const dir = fresh();
-    const store = new LinksStore(join(dir, "store", "links.sqlite"), OWNER, AT_FIXTURE);
+    const store = new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, AT_FIXTURE);
     const home = join(dir, "home");
     const [rel, lines] = Object.entries(fixtureFiles())[0]!;
     writeFixture(home, { [rel]: lines });
@@ -237,8 +237,8 @@ describe("merging devices", () => {
     const home = join(dir, "home");
     const all = roots(home);
     writeFixture(home);
-    const a = new LinksStore(join(dir, "a", "links.sqlite"), OWNER, AT_FIXTURE);
-    const b = new LinksStore(join(dir, "b", "links.sqlite"), OWNER, AT_FIXTURE);
+    const a = new LinksStore(join(dir, "a", "sponge.sqlite"), OWNER, AT_FIXTURE);
+    const b = new LinksStore(join(dir, "b", "sponge.sqlite"), OWNER, AT_FIXTURE);
     await indexTranscripts(a, { roots: [all[0]!] }); // device A has the Claude sessions
     await indexTranscripts(b, { roots: [all[1]!] }); // device B has the Codex ones
     const shared = key("https://bun.sh/docs/api/sqlite");
@@ -252,7 +252,7 @@ describe("merging devices", () => {
     const eb = [...b.exportLines()];
 
     const merged = (name: string, ...parts: string[][]) => {
-      const s = new LinksStore(join(dir, name, "links.sqlite"), OWNER, AT_FIXTURE);
+      const s = new LinksStore(join(dir, name, "sponge.sqlite"), OWNER, AT_FIXTURE);
       for (const p of parts) s.importLines(p);
       return s;
     };

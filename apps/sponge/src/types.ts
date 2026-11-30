@@ -1,5 +1,5 @@
 /**
- * The Links data model.
+ * The Sponge data model.
  *
  * A link is never stored as a fact on its own. It is derived from sightings: one principal
  * (a person, an agent or an automation) saw an address in one place at one time, in one way.
@@ -15,7 +15,7 @@ export interface Principal {
   provider?: string;
   /** For agents: the model id as the transcript records it. */
   model?: string;
-  /** The program that recorded it: `claude-code`, `codex`, `oh-links`. */
+  /** The program that recorded it: `claude-code`, `codex`, `oh-sponge`. */
   app?: string;
   /** For agents: a subagent working for another agent rather than for the person. */
   subagent?: boolean;
@@ -30,7 +30,7 @@ export interface Principal {
  * - `sent`: written in a message between a person and an agent, in either direction.
  * - `visited`: an agent opened it (fetch, browser navigation, page search).
  * - `mentioned`: written in a message between agents (a subagent's brief or report, a peer message).
- * - `saved`: someone asked for it to be kept, with `oh-links add` or the Save button.
+ * - `saved`: someone asked for it to be kept, with `oh-sponge add` or the Save button.
  */
 export type Relation = "sent" | "visited" | "mentioned" | "saved";
 

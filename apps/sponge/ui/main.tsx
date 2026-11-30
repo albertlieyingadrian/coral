@@ -52,12 +52,13 @@ const EMPTY: Record<View, string> = {
   archived: "Nothing archived.",
 };
 
-async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
   const response = await fetch(path, {
     method: init.method ?? "GET",
     headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: init.signal,
+    keepalive: init.keepalive,
     credentials: "same-origin",
   });
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
@@ -121,9 +122,9 @@ function Sightings({ linkKey }: { linkKey: string }) {
   );
 }
 
-function Row({ hit, selected, expanded, terms, onSelect, onToggle, onArchive }: {
+function Row({ hit, selected, expanded, terms, onSelect, onToggle, onArchive, onOpen }: {
   hit: Hit; selected: boolean; expanded: boolean; terms: string[];
-  onSelect(): void; onToggle(): void; onArchive(): void;
+  onSelect(): void; onToggle(): void; onArchive(): void; onOpen(): void;
 }) {
   const l = hit.link;
   const best = hit.best;
@@ -133,7 +134,7 @@ function Row({ hit, selected, expanded, terms, onSelect, onToggle, onArchive }: 
       <Avatar text={l.host} />
       <div className="row-main">
         <div className="row-title">
-          <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}>
+          <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} onClick={onOpen} onAuxClick={onOpen}>
             {highlight(hit.title, terms)}
           </a>
         </div>
@@ -188,6 +189,7 @@ function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const viewBeforeSearch = useRef<View | null>(null);
+  const lastSearch = useRef<{ sig: string; id: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
 
@@ -259,6 +261,19 @@ function App() {
     setSelectedKey(hits[next]!.link.key);
   };
   const toggle = (key: string) => setExpanded((e) => (e === key ? null : key));
+  // Tell Sponge a result was opened, so a search that led somewhere counts as a find. Opening
+  // several results from one search sends the id the first one got back.
+  const opened = (hit: Hit) => {
+    const shown = hits.map((h) => h.link.key);
+    const filters = { view, by: by || undefined, kinds: KINDS.find((k) => k.id === kind)?.kinds.split(",").filter(Boolean) };
+    const sig = JSON.stringify([query, filters, shown]);
+    const search = lastSearch.current?.sig === sig ? lastSearch.current.id : undefined;
+    api<{ search: string | null }>("api/opened", { method: "POST", body: { key: hit.link.key, query, filters, shown, search }, keepalive: true })
+      .then((r) => {
+        if (r.search) lastSearch.current = { sig, id: r.search };
+      })
+      .catch(() => {});
+  };
   const archive = async (hit: Hit) => {
     try {
       const value = !hit.link.archived;
@@ -292,7 +307,11 @@ function App() {
     ArrowDown: () => move(1),
     ArrowUp: () => move(-1),
     Enter: () => current && toggle(current.link.key),
-    o: () => current && openLink(current.link.url),
+    o: () => {
+      if (!current) return;
+      opened(current);
+      openLink(current.link.url);
+    },
     e: () => current && archive(current),
     Escape: () => {
       if (document.activeElement === searchRef.current) {
@@ -315,7 +334,7 @@ function App() {
               <path d="M6.5 9.5a3 3 0 0 0 4.2 0l2.3-2.3a3 3 0 0 0-4.2-4.2l-.8.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               <path d="M9.5 6.5a3 3 0 0 0-4.2 0L3 8.8A3 3 0 0 0 7.2 13l.8-.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
-            Links
+            Sponge
           </div>
           <SearchField
             ref={searchRef}
@@ -389,6 +408,7 @@ function App() {
               onSelect={() => setSelectedKey(hit.link.key)}
               onToggle={() => toggle(hit.link.key)}
               onArchive={() => void archive(hit)}
+              onOpen={() => opened(hit)}
             />
           ))}
         </ol>
