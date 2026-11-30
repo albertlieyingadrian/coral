@@ -17,7 +17,7 @@ oh-links recent                                # the reading list
 oh-links show https://www.sqlite.org/wal.html  # who sent or opened it first, then every time it came up
 ```
 
-- Search matches words; you judge meaning. A page about the same thing often uses other words (the question says "Rust", the page says "tokio"). So when the person names a time ("this week", "yesterday", "a few weeks ago"), list that window with `recent --view all --since …` and pick from it yourself; then search for anything the window doesn't settle.
+- Search matches words; you judge meaning. A page about the same thing often uses other words (the question says "Rust", the page says "tokio"). So when the person names a time ("this week", "yesterday", "a few weeks ago"), list that window with `recent --view all --since …` (`--since 7d` for "this week") and pick from it yourself; then search for anything the window doesn't settle.
 - Without a time, search with the words the page or the conversation would have used: the site (`youtube`, `arxiv`), title words, the topic. If nothing fits, try other words or fewer words, then list a likely window, before saying it isn't there.
 - `--by human` keeps links a person sent or saved; `--by agent` keeps links agents sent or opened.
 - `--view`: `reading` (sent or saved, without the person's own work; the default for `recent`), `visited` (pages agents opened), `work` (the person's own PRs, CI runs, previews and dashboards, even ones they sent), `saved`, `archived`, `all`. Without `--view`, search covers every link, archived ones too, and ranks own work lower.

@@ -12,11 +12,11 @@
  *   bm25    — text match alone
  *   recency — no search: scroll back through every link by when it was last seen
  *
- * Usage: bun scripts/eval-retrieval.ts [--db PATH] [--sample 800] [--seed 7] [--out FILE]
+ * Usage: bun scripts/eval-retrieval.ts --db COPY [--sample 800] [--seed 7] [--out FILE]
+ *
+ * Opening a store can upgrade it and prune it, so run this on a copy, never on the store in use.
  */
 import { writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../apps/links/src/config.ts";
 import { search, terms } from "../apps/links/src/search.ts";
@@ -24,7 +24,7 @@ import { LinksStore, READING_LIST, addressWords } from "../apps/links/src/store.
 
 const { values } = parseArgs({
   options: {
-    db: { type: "string", default: process.env.OH_LINKS_DB ?? join(homedir(), ".local", "share", "oh", "links", "links.sqlite") },
+    db: { type: "string" },
     sample: { type: "string", default: "800" },
     seed: { type: "string", default: "7" },
     out: { type: "string" },
@@ -40,7 +40,11 @@ function rng(seed: number) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 }
 
-const store = new LinksStore(values.db!, loadConfig().owner);
+if (!values.db) {
+  console.error("Pass --db with a copy of a Links store: opening a store can upgrade and prune it.");
+  process.exit(2);
+}
+const store = new LinksStore(values.db, loadConfig().owner);
 const db = store.db;
 db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.vocab USING fts5vocab(main, 'sightings_fts', 'row')");
 const df = (word: string) => (db.query("SELECT doc FROM temp.vocab WHERE term = ?").get(word) as { doc: number } | null)?.doc ?? 0;
