@@ -1,10 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonicalize, findUrls } from "../url.ts";
 import { contextAround, scrubText } from "../scrub.ts";
-import type { PageText, Principal, Relation, SessionInfo, Sighting } from "../types.ts";
-
-/** How much of a fetch summary is kept: enough to say what the page is about. */
-export const PAGE_TEXT_CHARS = 1000;
+import type { Principal, Relation, SessionInfo, Sighting } from "../types.ts";
 
 export interface EntryContext {
   source: string;
@@ -25,14 +22,13 @@ export interface Activity {
 
 const ANY_ADDRESS = /\bhttps?:\/\/[^\s<>"'`\\^|]+/gi;
 
-export function sightingId(source: string, entryKey: string, relation: Relation | `page:${PageText["how"]}`, key: string): string {
+export function sightingId(source: string, entryKey: string, relation: Relation, key: string): string {
   return createHash("sha256").update(`${source}\0${entryKey}\0${relation}\0${key}`).digest("hex").slice(0, 32);
 }
 
 /** Collects what extractors find in transcript entries. */
 export class Collector {
   readonly sightings: Sighting[] = [];
-  readonly pages: PageText[] = [];
   readonly sessions = new Map<string, SessionInfo & { authoritativeTitle?: boolean }>();
   readonly stats = new Map<string, number>();
   readonly activities: Activity[] = [];
@@ -92,28 +88,6 @@ export class Collector {
       seen.add(c.key);
       this.push(ctx, c, by, relation, found.label, contextAround(text, found.index, found.raw.length));
     }
-  }
-
-  /** Record what a tool reported about a page: the title a search gave it, or a summary of its content. */
-  page(ctx: EntryContext, raw: string, how: PageText["how"], title?: string, text?: string): void {
-    const c = canonicalize(raw.trim());
-    if (!c || c.secret) return; // what a page behind a credential says stays out
-    // Scrub before cutting, so a credential is never cut into a piece the scrubber cannot recognize.
-    const clean = (s: string | undefined, max: number) => (s ? scrubText(s.slice(0, max * 4)).replace(/\s+/g, " ").trim().slice(0, max) || undefined : undefined);
-    const t = clean(title, 300);
-    const body = clean(text, PAGE_TEXT_CHARS);
-    if (!t && !body) return;
-    this.pages.push({
-      id: sightingId(ctx.source, ctx.entryKey, `page:${how}`, c.key),
-      key: c.key,
-      at: ctx.at,
-      how,
-      title: t,
-      text: body,
-      source: ctx.source,
-      session: ctx.session,
-      device: ctx.device,
-    });
   }
 
   /** Record one address an agent opened. */

@@ -74,22 +74,6 @@ function tool(block: any, ctx: EntryContext, agent: Principal, c: Collector): vo
   c.countUrls(`skipped:tool-input:${/^mcp__/.test(name) ? "mcp" : name}`, input);
 }
 
-/**
- * What a web tool's result says about pages: a fetch tool's summary of the page it opened, or the
- * titles of a web search's results. The addresses in tool output are still not indexed as
- * sightings; this only describes pages.
- */
-function pageText(r: any, ctx: EntryContext, c: Collector): void {
-  if (typeof r.url === "string" && typeof r.result === "string" && typeof r.code === "number") {
-    if (r.code >= 200 && r.code < 400) c.page(ctx, r.url, "fetch", undefined, r.result);
-    return;
-  }
-  if (typeof r.query === "string" && Array.isArray(r.results))
-    for (const group of r.results)
-      for (const item of Array.isArray(group?.content) ? group.content : [])
-        if (typeof item?.url === "string" && typeof item?.title === "string") c.page(ctx, item.url, "search", item.title);
-}
-
 export interface ClaudeFile {
   /** A subagent transcript: its user messages are another agent's brief. */
   sidechain: boolean;
@@ -114,8 +98,6 @@ export function claudeEntry(e: any, file: ClaudeFile, c: Collector, device: stri
   if (e.type === "user") {
     if (e.isCompactSummary || e.isVisibleInTranscriptOnly) return c.countUrls("skipped:compaction-summary", content);
     if (e.isMeta) return c.countUrls("skipped:client-context", content);
-    const result = e.toolUseResult;
-    if (result && typeof result === "object" && !Array.isArray(result)) pageText(result, { ...base, entryKey: `${key}:result` }, c);
     const blocks: any[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     blocks.forEach((b, i) => {
       if (b?.type === "tool_result") return c.countUrls("skipped:tool-output", b.content);

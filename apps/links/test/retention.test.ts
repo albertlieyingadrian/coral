@@ -40,14 +40,13 @@ function rows(store: LinksStore) {
   return {
     sightings: store.db.query("SELECT id, key, at, relation, by_json, tier FROM sightings ORDER BY id").all(),
     links: store.db.query("SELECT * FROM links ORDER BY key").all(),
-    pages: store.db.query("SELECT id, key, at, how, title, text FROM pages ORDER BY id").all(),
-    fts: ["checkpoint starvation", "duckdb", "bun", "litestream", "durable storage"].map((text) => search(store, { text, limit: 50, textOnly: true }).map((h) => [h.link.key, Math.round((h.score ?? 0) * 1e6)])),
-    // Every word each search index holds, in how many rows and how often: equal only when deleting
+    fts: ["checkpoint details", "duckdb", "bun", "summarize arxiv", "durable storage"].map((text) => search(store, { text, limit: 50, textOnly: true }).map((h) => [h.link.key, Math.round((h.score ?? 0) * 1e6)])),
+    // Every word the search index holds, in how many rows and how often: equal only when deleting
     // took out exactly what was added.
-    words: ["sightings_fts", "pages_fts"].map((t) => {
-      store.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS temp.${t}_words USING fts5vocab(main, ${t}, row)`);
-      return store.db.query(`SELECT term, doc, cnt FROM temp.${t}_words ORDER BY term`).all();
-    }),
+    words: (() => {
+      store.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.words USING fts5vocab(main, sightings_fts, row)");
+      return store.db.query("SELECT term, doc, cnt FROM temp.words ORDER BY term").all();
+    })(),
   };
 }
 
@@ -68,8 +67,9 @@ describe("each sighting's tier comes from the sighting alone", () => {
   });
 
   test("settings: missing or nonsense values keep the defaults", () => {
-    expect(parseRetention({ workDays: 7, researchDays: "x", pageDays: -1 })).toEqual({ workDays: 7, researchDays: 30, pageDays: 2 });
-    expect(parseRetention(undefined)).toEqual({ workDays: 14, researchDays: 30, pageDays: 2 });
+    expect(parseRetention({ workDays: 7, researchDays: "x" })).toEqual({ workDays: 7, researchDays: 30 });
+    expect(parseRetention({ workDays: -1, researchDays: Infinity })).toEqual({ workDays: 14, researchDays: 30 });
+    expect(parseRetention(undefined)).toEqual({ workDays: 14, researchDays: 30 });
   });
 });
 
@@ -91,33 +91,22 @@ describe("pruning", () => {
     expect(reading()).not.toContain(key(PR));
     expect(reading()).toEqual(expect.arrayContaining([key(BUN), key("https://arxiv.org/abs/2401.00001"), key("https://www.youtube.com/watch?v=dQw4w9WgXcQ")]));
     expect(store.resolve(DUCKDB)).not.toBeNull(); // research lasts 30 days
-    expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, pages: 0, links: 0 }); // pruning twice is pruning once
+    expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, links: 0 }); // pruning twice is pruning once
+    // The search index was merged, so the pruned rows' words are gone from disk too.
+    expect(store.db.query("SELECT value FROM meta WHERE name = 'compacted_at'").get()).toEqual({ value: later(15).toISOString() });
     store.close();
   });
 
-  test("after 30 days agents' research is gone, and kept links keep their newest page text", async () => {
+  test("after 30 days agents' research is gone; what was sent to a person stays, found by its own words", async () => {
     const { store } = await storeAt(FIXTURE_NOW);
     store.prune({ now: later(31) });
     for (const gone of [DUCKDB, "https://motherduck.com/blog/duckdb-wal", "https://exec-only.org/report"]) expect(store.resolve(gone)).toBeNull();
     expect(search(store, { text: "duckdb" })).toEqual([]);
     const wal = store.resolve(WAL)!;
-    expect(wal.visited).toBe(0);
-    expect(wal.agent_sent).toBe(1);
-    // The fetch summary and the search title outlive the research that produced them.
-    expect(search(store, { text: "checkpoint starvation" })[0]?.link.key).toBe(key(WAL));
-    expect(store.resolve(BUN)!.title).toBe("SQLite – Bun Docs");
-    expect(store.db.query("SELECT count(*) AS n FROM pages WHERE key = ?").get(key("https://litestream.io/"))).toEqual({ n: 0 });
-    store.close();
-  });
-
-  test("text about an address nothing mentions goes after two days", async () => {
-    const { store } = await storeAt(FIXTURE_NOW);
-    const litestream = () => (store.db.query("SELECT count(*) AS n FROM pages WHERE key = ?").get(key("https://litestream.io/")) as { n: number }).n;
-    store.prune({ now: later(1) });
-    expect(litestream()).toBe(1);
-    store.prune({ now: later(3) });
-    expect(litestream()).toBe(0);
-    expect(store.resolve(BUN)!.title).toBe("SQLite – Bun Docs");
+    expect(wal.visited).toBe(0); // the agent's fetch was research
+    expect(wal.agent_sent).toBe(1); // its message to the person was not
+    expect(search(store, { text: "checkpoint details" }).map((h) => h.link.key)).toEqual([key(BUN), key(WAL)]); // the one a person sent first
+    expect(store.resolve(BUN)!.title).toBe("Bun SQLite guide");
     store.close();
   });
 

@@ -1,12 +1,11 @@
 /**
- * Finding links: full-text search over every sighting's title, address and surrounding text, and
- * over what tools reported about each page (search titles, fetch summaries), grouped by link,
- * plus the list views.
+ * Finding links: full-text search over every sighting's title, address and surrounding text,
+ * grouped by link, plus the list views.
  *
- * Ranking is BM25 (sightings: title 6×, address 3×, context 1×; pages: title 6×, text 1×), keeping
- * each link's best row, then nudged by what a person did with the link: sent or saved it, seen it
- * in many sessions, seen it recently. Work noise (own PRs, CI, dashboards) is ranked lower, not
- * hidden.
+ * Links matching every word come first. Within that, ranking is BM25 (title 6×, address 3×,
+ * context 1×), keeping each link's best sighting, then nudged by what a person did with the link:
+ * sent or saved it, seen it in many sessions, seen it recently. Work noise (own PRs, CI,
+ * dashboards) is ranked lower, not hidden.
  */
 import { READING_LIST, type LinkRow, type LinksStore, type Author } from "./store.ts";
 import type { Principal, Relation } from "./types.ts";
@@ -40,8 +39,6 @@ export interface Hit {
   authors: Author[];
   title: string;
   score?: number;
-  /** What a tool reported about the page, when that is what matched the search. */
-  about?: string;
   /** The sighting that best explains the result: the best text match, or the latest one a person made. */
   best?: { at: string; relation: Relation; by: Principal; context?: string; note?: string; session?: string; sessionTitle?: string | null; project?: string };
 }
@@ -126,8 +123,8 @@ function best(r: SightingRow | undefined): Hit["best"] {
   };
 }
 
-function toHit(link: LinkRow, sighting: SightingRow | undefined, score?: number, about?: string): Hit {
-  return { link, authors: JSON.parse(link.authors), title: link.custom_title || link.title, score, best: best(sighting), ...(about ? { about } : {}) };
+function toHit(link: LinkRow, sighting: SightingRow | undefined, score?: number): Hit {
+  return { link, authors: JSON.parse(link.authors), title: link.custom_title || link.title, score, best: best(sighting) };
 }
 
 /** The latest sighting of each link, preferring what a person did. */
@@ -166,28 +163,24 @@ export function search(store: LinksStore, q: Query): Hit[] {
   const words = terms(q.text ?? "");
   if (!words.length) return list(store, q);
   const limit = q.limit ?? 20;
-  const candidates = new Map<string, { score: number; all: boolean; rowid: number | null; about: string | null }>();
-  // Sightings left out for evaluation; page text counts only for a link sighted within the same limits.
-  const within = (t: string) => `${q.excludeSession ? `AND (${t}.session IS NULL OR ${t}.session != ?)` : ""} ${q.until ? `AND ${t}.at < ?` : ""}`;
+  const candidates = new Map<string, { score: number; all: boolean; rowid: number }>();
+  // Sightings left out for evaluation.
+  const within = `${q.excludeSession ? "AND (x.session IS NULL OR x.session != ?)" : ""} ${q.until ? "AND x.at < ?" : ""}`;
   const limits = [...(q.excludeSession ? [q.excludeSession] : []), ...(q.until ? [q.until] : [])];
   for (const mode of ["and", "or"] as const) {
     const match = ftsQuery(words, mode);
     if (!match) continue;
     const rows = store.db
       .query(
-        // bm25() only works on the FTS query's own rows, so score them first, then keep each link's best row.
-        `WITH m AS MATERIALIZED (SELECT rowid, bm25(sightings_fts, 6.0, 3.0, 1.0) AS score FROM sightings_fts WHERE sightings_fts MATCH ?),
-              p AS MATERIALIZED (SELECT rowid, bm25(pages_fts, 6.0, 1.0) AS score FROM pages_fts WHERE pages_fts MATCH ?)
-         SELECT key, min(score) AS score, srow AS rowid, about FROM (
-           SELECT x.key, m.score, x.rowid AS srow, NULL AS about FROM m JOIN sightings x ON x.rowid = m.rowid WHERE 1 ${within("x")}
-           UNION ALL
-           SELECT g.key, p.score, NULL, coalesce(g.title || ': ', '') || coalesce(g.text, '') FROM p JOIN pages g ON g.rowid = p.rowid
-           WHERE 1 ${within("g")} AND EXISTS (SELECT 1 FROM sightings x WHERE x.key = g.key ${within("x")})
-         ) GROUP BY key ORDER BY score LIMIT 400`,
+        // bm25() only works on the FTS query's own rows, so score them first, then keep each link's
+        // best row (SQLite takes the bare rowid from the row that has the min).
+        `WITH m AS MATERIALIZED (SELECT rowid, bm25(sightings_fts, 6.0, 3.0, 1.0) AS score FROM sightings_fts WHERE sightings_fts MATCH ?)
+         SELECT x.key, min(m.score) AS score, x.rowid AS rowid FROM m JOIN sightings x ON x.rowid = m.rowid WHERE 1 ${within}
+         GROUP BY x.key ORDER BY score LIMIT 400`,
       )
-      .all(match, match, ...limits, ...limits, ...limits) as { key: string; score: number; rowid: number | null; about: string | null }[];
+      .all(match, ...limits) as { key: string; score: number; rowid: number }[];
     // Everything matching every word ranks above anything matching only some.
-    for (const r of rows) if (!candidates.has(r.key)) candidates.set(r.key, { score: -r.score, all: mode === "and", rowid: r.rowid, about: r.about });
+    for (const r of rows) if (!candidates.has(r.key)) candidates.set(r.key, { score: -r.score, all: mode === "and", rowid: r.rowid });
     if (candidates.size >= limit * 3) break;
   }
   if (!candidates.size) return [];
@@ -214,7 +207,7 @@ export function search(store: LinksStore, q: Query): Hit[] {
   const all = (l: LinkRow) => (candidates.get(l.key)!.all ? 1 : 0);
   scored.sort((a, b) => all(b.link) - all(a.link) || b.score - a.score || (a.link.last_at < b.link.last_at ? 1 : -1));
   const page = scored.slice(q.offset ?? 0, (q.offset ?? 0) + limit);
-  const rowids = page.map((p) => candidates.get(p.link.key)!.rowid).filter((r): r is number => r !== null);
+  const rowids = page.map((p) => candidates.get(p.link.key)!.rowid);
   const sightings = new Map<number, SightingRow>();
   if (rowids.length) {
     const rows = store.db
@@ -225,12 +218,7 @@ export function search(store: LinksStore, q: Query): Hit[] {
       .all(...rowids) as SightingRow[];
     for (const r of rows) sightings.set(r.rowid, r);
   }
-  // A link that matched on page text is explained by its latest sighting, as in the list.
-  const latest = latestSightings(store, page.filter((p) => candidates.get(p.link.key)!.rowid === null).map((p) => p.link.key));
-  return page.map((p) => {
-    const c = candidates.get(p.link.key)!;
-    return toHit(p.link, c.rowid === null ? latest.get(p.link.key) : sightings.get(c.rowid), p.score, c.about ?? undefined);
-  });
+  return page.map((p) => toHit(p.link, sightings.get(candidates.get(p.link.key)!.rowid), p.score));
 }
 
 /** What was known about each link before a time: whether a person sent or saved it, in how many sessions, and when last. */

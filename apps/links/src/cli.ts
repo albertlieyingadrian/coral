@@ -224,7 +224,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       case "prune": {
         const r = store.prune({ dryRun: !!values["dry-run"] });
         if (values.json) console.log(JSON.stringify(r));
-        else console.log(`${values["dry-run"] ? "Would drop" : "Dropped"} ${r.sightings} sightings and ${r.pages} page texts; ${r.links} links ${values["dry-run"] ? "would leave" : "left"} the store.`);
+        else console.log(`${values["dry-run"] ? "Would drop" : "Dropped"} ${r.sightings} sightings; ${r.links} links ${values["dry-run"] ? "would leave" : "left"} the store.`);
         return 0;
       }
       case "export": {

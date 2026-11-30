@@ -67,25 +67,6 @@ export interface Sighting {
   action: boolean;
 }
 
-/**
- * What an agent's tools reported about a page's content: a fetch tool's summary of the page, or
- * the title a web search listed it under. It is not a sighting, since it says nothing about who
- * saw the address; it makes a page findable by what it is about. Immutable, with a
- * content-derived id, and merged by union like sightings.
- */
-export interface PageText {
-  id: string;
-  key: string;
-  at: string;
-  /** `fetch`: a fetch tool's summary of the page. `search`: the title a web search gave it. */
-  how: "fetch" | "search";
-  title?: string;
-  text?: string;
-  source: string;
-  session?: string;
-  device: string;
-}
-
 export interface SessionInfo {
   id: string;
   source: string;

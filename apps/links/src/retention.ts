@@ -14,10 +14,6 @@
  * - research: everything else agents mentioned or opened, what subagents found, and what
  *   automations posted. Kept 30 days, about as long as Claude Code keeps the transcript it came
  *   from.
- *
- * What tools said about a page (`pages`) lasts while the page has sightings. Past the research
- * window only the newest fetch summary and the newest search title of each page stay, and text
- * about an address that nothing mentions goes after two days.
  */
 import type { Principal, Relation } from "./types.ts";
 import { canonicalize, classify, noiseReason, type Owner } from "./url.ts";
@@ -30,11 +26,9 @@ export interface Retention {
   workDays: number;
   /** Days to keep what agents mentioned or opened without sending it to a person. */
   researchDays: number;
-  /** Days to keep what a tool said about an address that nothing else mentions. */
-  pageDays: number;
 }
 
-export const DEFAULT_RETENTION: Retention = { workDays: 14, researchDays: 30, pageDays: 2 };
+export const DEFAULT_RETENTION: Retention = { workDays: 14, researchDays: 30 };
 
 const DAY = 864e5;
 

@@ -4,8 +4,6 @@
  * - `sightings` is append-only. Rows are never edited; a sighting id is derived from its source,
  *   so indexing the same transcript twice, or merging another device's copy, adds nothing new.
  * - `marks` holds what people change (archive, read, rename) as last-writer-wins stamps.
- * - `pages` is append-only too: what tools reported about a page's content (a fetch summary, a
- *   search result's title). It makes pages findable by what they are about and names them.
  * - `links`, `link_state` and the search index are derived. Each can be rebuilt from the tables
  *   above, and the same function computes them on every path.
  * - Retention (retention.ts) drops sightings by a tier each one carries from the moment it is
@@ -20,7 +18,7 @@ import { openStore, write, type Migration } from "@hraness/coral/sqlite";
 import type { Collector } from "./extract/collect.ts";
 import { DEFAULT_RETENTION, TIERS, cutoff, expired, expiresAt, tier, type Retention, type Tier } from "./retention.ts";
 import { scrubText } from "./scrub.ts";
-import type { PageText, Principal, Relation, SessionInfo, Sighting } from "./types.ts";
+import type { Principal, Relation, SessionInfo, Sighting } from "./types.ts";
 import { canonicalize, classify, noiseReason, type Owner } from "./url.ts";
 
 const MIGRATIONS: Migration[] = [
@@ -109,24 +107,12 @@ const MIGRATIONS: Migration[] = [
   {
     version: 2,
     up(db) {
+      // Adds no rows and removes none: a tier column, a small table, and the search index rebuilt
+      // from the sightings it indexes. No transcript needs reading again.
       db.exec(`
-        CREATE TABLE pages (
-          rowid INTEGER PRIMARY KEY,
-          id TEXT NOT NULL UNIQUE,
-          key TEXT NOT NULL,
-          at TEXT NOT NULL,
-          how TEXT NOT NULL,
-          title TEXT,
-          text TEXT,
-          source TEXT NOT NULL,
-          session TEXT,
-          device TEXT NOT NULL
-        );
-        CREATE INDEX pages_key ON pages(key, at);
-        CREATE VIRTUAL TABLE pages_fts USING fts5(title, text, tokenize = 'unicode61 remove_diacritics 2', content = '');
-        -- Rows leave the search indexes through FTS5's 'delete' command (see SEARCH_INDEX), so word
+        -- Rows leave the search index through FTS5's 'delete' command (see SEARCH_INDEX), so word
         -- statistics stay exact. A contentless_delete table drops rows but keeps counting their
-        -- words, and pruning would slowly skew every score. The store fills both indexes on open.
+        -- words, and pruning would slowly skew every score. The store fills the index on open.
         DROP TABLE sightings_fts;
         CREATE VIRTUAL TABLE sightings_fts USING fts5(title, address, context, tokenize = 'unicode61 remove_diacritics 2', content = '');
         -- Each sighting's retention tier. Null until the store, which knows whose work is whose,
@@ -134,20 +120,17 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE sightings ADD COLUMN tier TEXT;
         CREATE INDEX sightings_tier ON sightings(tier, at);
         CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-        -- Transcripts read before this version hold page text it did not keep, so read them again.
-        -- Sightings have content-derived ids: the second read adds none of them twice.
-        DELETE FROM files;
       `);
     },
   },
 ];
 
 /**
- * What the search indexes were built with. A row leaves a contentless FTS5 index only when the
+ * What the search index was built with. A row leaves a contentless FTS5 index only when the
  * 'delete' command is given the very words it went in with, or the index quietly goes wrong. So
- * when those words could have changed (searchText, addressWords, pageText, or SQLite's tokenizer)
- * the store rebuilds both indexes from its tables before deleting anything: bump this number with
- * any change to those functions.
+ * when those words could have changed (searchText, addressWords, or SQLite's tokenizer) the store
+ * rebuilds the index from the sightings before deleting anything: bump this number with any
+ * change to those functions.
  */
 const SEARCH_INDEX = 1;
 
@@ -156,22 +139,16 @@ function searchText(s: { label?: string | null; note?: string | null; url: strin
   return [[s.label, s.note].filter(Boolean).join(" "), addressWords(s.url), s.context ?? ""];
 }
 
-function pageText(p: { title?: string | null; text?: string | null }): [string, string] {
-  return [p.title ?? "", p.text ?? ""];
-}
-
 function searchIndexVersion(db: Database): string {
   return `${SEARCH_INDEX} sqlite ${(db.query("SELECT sqlite_version() AS v").get() as { v: string }).v}`;
 }
 
-/** Empty both search indexes and fill them again from the tables they index. */
+/** Empty the search index and fill it again from the sightings. */
 function reindexSearch(db: Database): void {
-  db.exec("INSERT INTO sightings_fts (sightings_fts) VALUES ('delete-all'); INSERT INTO pages_fts (pages_fts) VALUES ('delete-all');");
+  db.exec("INSERT INTO sightings_fts (sightings_fts) VALUES ('delete-all')");
   const addSighting = db.query("INSERT INTO sightings_fts (rowid, title, address, context) VALUES (?, ?, ?, ?)");
   for (const r of db.query("SELECT rowid, url, label, note, context FROM sightings").iterate() as Iterable<{ rowid: number; url: string; label: string | null; note: string | null; context: string | null }>)
     addSighting.run(r.rowid, ...searchText(r));
-  const addPage = db.query("INSERT INTO pages_fts (rowid, title, text) VALUES (?, ?, ?)");
-  for (const r of db.query("SELECT rowid, title, text FROM pages").iterate() as Iterable<{ rowid: number; title: string | null; text: string | null }>) addPage.run(r.rowid, ...pageText(r));
   db.query("INSERT INTO meta (name, value) VALUES ('search_index', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(searchIndexVersion(db));
 }
 
@@ -253,13 +230,17 @@ export interface StoreOptions {
 
 export interface PruneResult {
   sightings: number;
-  pages: number;
   /** Links that no longer have any sighting, so they left every view. */
   links: number;
 }
 
 /** A full prune runs at most this often from indexing; writes never add what is already expired. */
 const PRUNE_EVERY_MS = 36e5;
+/**
+ * How often pruning also merges the search index. FTS5 keeps a deleted row's words until a merge
+ * reaches its oldest segment, so without this the index would grow with everything pruned.
+ */
+const COMPACT_EVERY_MS = 7 * 864e5;
 
 export class LinksStore {
   readonly db: Database;
@@ -282,8 +263,7 @@ export class LinksStore {
     const latest = this.db.query("SELECT max(stamp) AS s FROM marks").get() as { s: string | null };
     if (latest.s) this.clock.observe(latest.s);
     if (this.db.query("SELECT 1 FROM sightings WHERE tier IS NULL LIMIT 1").get()) write(this.db, () => this.assignTiers());
-    const built = (this.db.query("SELECT value FROM meta WHERE name = 'search_index'").get() as { value: string } | null)?.value;
-    if (built !== searchIndexVersion(this.db)) write(this.db, () => reindexSearch(this.db));
+    if (this.metaValue("search_index") !== searchIndexVersion(this.db)) write(this.db, () => reindexSearch(this.db));
   }
 
   close(): void {
@@ -311,15 +291,6 @@ export class LinksStore {
       .run(s.id, s.key, s.url, s.at, s.relation, s.by.kind, JSON.stringify(s.by), s.source, s.session ?? null, s.project ?? null, s.device, s.label ?? null, s.context ?? null, s.note ?? null, s.secret ? 1 : 0, s.action ? 1 : 0, t);
     if (result.changes === 0) return false;
     this.db.query("INSERT INTO sightings_fts (rowid, title, address, context) VALUES (?, ?, ?, ?)").run(result.lastInsertRowid, ...searchText(s));
-    return true;
-  }
-
-  private insertPage(p: PageText): boolean {
-    const result = this.db
-      .query("INSERT OR IGNORE INTO pages (id, key, at, how, title, text, source, session, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(p.id, p.key, p.at, p.how, p.title ?? null, p.text ?? null, p.source, p.session ?? null, p.device);
-    if (result.changes === 0) return false;
-    this.db.query("INSERT INTO pages_fts (rowid, title, text) VALUES (?, ?, ?)").run(result.lastInsertRowid, ...pageText(p));
     return true;
   }
 
@@ -355,8 +326,6 @@ export class LinksStore {
         added++;
         touched.add(s.key);
       }
-      // A page's title can name a link that already exists.
-      for (const p of c.pages) if (this.insertPage(p) && !touched.has(p.key) && p.title && this.db.query("SELECT 1 FROM links WHERE key = ?").get(p.key)) touched.add(p.key);
       for (const s of c.sessions.values()) this.upsertSession(s);
       for (const key of touched) this.recompute(key);
       if (progress)
@@ -369,12 +338,7 @@ export class LinksStore {
 
   // ---- retention ----
 
-  /**
-   * Remove what the retention rules no longer keep: sightings past their tier's window, text
-   * about addresses that no longer have sightings, and older page text past the research window
-   * (the newest summary and title of each kind stay). `dryRun` reports the same counts and
-   * changes nothing.
-   */
+  /** Remove sightings past their tier's window. `dryRun` reports the same counts and changes nothing. */
   prune(options: { now?: Date; dryRun?: boolean } = {}): PruneResult {
     const now = options.now ?? this.now();
     const r = this.retention;
@@ -391,23 +355,17 @@ export class LinksStore {
         dropSightingText.run(g.rowid, ...searchText(g));
       }
       for (const key of new Set(gone.map((g) => g.key))) this.recompute(key);
-      const pages = this.db
-        .query(
-          `SELECT p.rowid, p.title, p.text FROM pages p
-           WHERE (p.at < ? AND NOT EXISTS (SELECT 1 FROM sightings s WHERE s.key = p.key))
-              OR (p.at < ? AND EXISTS (SELECT 1 FROM pages q WHERE q.key = p.key AND q.how = p.how AND (q.at > p.at OR (q.at = p.at AND q.id < p.id))))`,
-        )
-        .all(cutoff(now, r.pageDays), cutoff(now, r.researchDays)) as { rowid: number; title: string | null; text: string | null }[];
-      const dropPage = this.db.query("DELETE FROM pages WHERE rowid = ?");
-      const dropPageText = this.db.query("INSERT INTO pages_fts (pages_fts, rowid, title, text) VALUES ('delete', ?, ?, ?)");
-      for (const p of pages) {
-        dropPage.run(p.rowid);
-        dropPageText.run(p.rowid, ...pageText(p));
+      if (gone.length && !options.dryRun) {
+        const last = Date.parse(this.metaValue("compacted_at") ?? "");
+        if (!(now.getTime() - last < COMPACT_EVERY_MS && last <= now.getTime())) {
+          this.db.exec("INSERT INTO sightings_fts (sightings_fts) VALUES ('optimize')");
+          this.setMeta("compacted_at", now.toISOString());
+        }
       }
       const after = (this.db.query("SELECT count(*) AS n FROM links").get() as { n: number }).n;
-      if (!options.dryRun) this.db.query("INSERT INTO meta (name, value) VALUES ('pruned_at', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(now.toISOString());
+      if (!options.dryRun) this.setMeta("pruned_at", now.toISOString());
       this.db.exec(options.dryRun ? "ROLLBACK" : "COMMIT");
-      return { sightings: gone.length, pages: pages.length, links: before - after };
+      return { sightings: gone.length, links: before - after };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -417,9 +375,17 @@ export class LinksStore {
   /** Prune if the last prune was more than an hour ago. Indexing calls this after every pass. */
   maybePrune(): PruneResult | null {
     const now = this.now();
-    const last = (this.db.query("SELECT value FROM meta WHERE name = 'pruned_at'").get() as { value: string } | null)?.value;
+    const last = this.metaValue("pruned_at");
     if (last && now.getTime() - Date.parse(last) < PRUNE_EVERY_MS && Date.parse(last) <= now.getTime()) return null;
     return this.prune({ now });
+  }
+
+  private metaValue(name: string): string | undefined {
+    return (this.db.query("SELECT value FROM meta WHERE name = ?").get(name) as { value: string } | null)?.value;
+  }
+
+  private setMeta(name: string, value: string): void {
+    this.db.query("INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(name, value);
   }
 
   /** When a link leaves the store unless it is seen again or saved; null when it stays for good. */
@@ -534,9 +500,7 @@ export class LinksStore {
     const labels = new Map<string, number>();
     for (const r of rows) if (r.label) labels.set(r.label, (labels.get(r.label) ?? 0) + 1);
     const label = [...labels].sort((a, b) => b[1] - a[1])[0]?.[0];
-    // A search engine's title for the page names it better than a label an agent wrote.
-    const pageTitle = (this.db.query("SELECT title FROM pages WHERE key = ? AND title IS NOT NULL ORDER BY at DESC, id LIMIT 1").get(key) as { title: string } | null)?.title;
-    const title = savedTitle ?? pageTitle ?? label ?? k.label;
+    const title = savedTitle ?? label ?? k.label;
     const count = (p: (r: (typeof rows)[number]) => boolean) => rows.filter(p).length;
     this.db
       .query(
@@ -595,14 +559,13 @@ export class LinksStore {
     }));
   }
 
-  stats(): { sightings: number; tiers: Record<Tier, number>; pages: number; links: number; readingList: number; sessions: number; files: number; marks: number } {
+  stats(): { sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number } {
     const one = (sql: string) => (this.db.query(sql).get() as { n: number }).n;
     const tiers = Object.fromEntries(TIERS.map((t) => [t, 0])) as Record<Tier, number>;
     for (const r of this.db.query("SELECT tier, count(*) AS n FROM sightings GROUP BY tier").all() as { tier: Tier; n: number }[]) tiers[r.tier] = r.n;
     return {
       sightings: one("SELECT count(*) AS n FROM sightings"),
       tiers,
-      pages: one("SELECT count(*) AS n FROM pages"),
       links: one("SELECT count(*) AS n FROM links"),
       readingList: one(`SELECT count(*) AS n FROM links l LEFT JOIN link_state s ON s.key = l.key WHERE ${READING_LIST} AND coalesce(s.archived, 0) = 0`),
       sessions: one("SELECT count(*) AS n FROM sessions"),
@@ -618,10 +581,6 @@ export class LinksStore {
     for (const r of this.db.query("SELECT * FROM sightings ORDER BY rowid").iterate() as Iterable<any>) {
       const { rowid: _r, by_json, by_kind: _k, tier: _t, secret, action, ...rest } = r;
       yield JSON.stringify({ t: "sighting", ...rest, by: JSON.parse(by_json), secret: !!secret, action: !!action });
-    }
-    for (const r of this.db.query("SELECT * FROM pages ORDER BY rowid").iterate() as Iterable<any>) {
-      const { rowid: _r, ...rest } = r;
-      yield JSON.stringify({ t: "page", ...rest });
     }
     for (const r of this.db.query("SELECT * FROM marks ORDER BY stamp").iterate() as Iterable<any>) yield JSON.stringify({ t: "mark", ...r });
     for (const r of this.db.query("SELECT * FROM sessions ORDER BY id").iterate() as Iterable<any>) yield JSON.stringify({ t: "session", ...r });
@@ -652,12 +611,6 @@ export class LinksStore {
             sightings++;
             touched.add(s.key);
           }
-        } else if (r.t === "page") {
-          const page: PageText = {
-            id: r.id, key: r.key, at: r.at, how: r.how, title: r.title ?? undefined, text: r.text ?? undefined, source: r.source,
-            session: r.session ?? undefined, device: r.device,
-          };
-          if (this.insertPage(page) && page.title) touched.add(page.key);
         } else if (r.t === "mark") {
           const res = this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)").run(r.id, r.key, r.field, r.value, r.stamp, r.device);
           if (res.changes) {

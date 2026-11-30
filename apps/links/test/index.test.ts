@@ -34,9 +34,8 @@ function contents(store: LinksStore) {
   const state = store.db.query("SELECT * FROM link_state ORDER BY key").all();
   const marks = store.db.query("SELECT id, key, field, value, stamp FROM marks ORDER BY id").all();
   const sessions = store.db.query("SELECT id, source, title, title_final, project, first_at, last_at FROM sessions ORDER BY id").all();
-  const pages = store.db.query("SELECT id, key, at, how, title, text, source, session FROM pages ORDER BY id").all();
-  const fts = ["wal checkpoints", "duckdb", "arxiv", "durable storage", "starvation", "bun docs"].map((text) => search(store, { text, limit: 50 }).map((h) => [h.link.key, h.about ?? null]));
-  return { sightings, links, state, marks, sessions, pages, fts };
+  const fts = ["wal checkpoints", "duckdb", "arxiv", "durable storage", "checkpoint", "bun docs"].map((text) => search(store, { text, limit: 50 }).map((h) => h.link.key));
+  return { sightings, links, state, marks, sessions, fts };
 }
 
 describe("who sent what", async () => {
@@ -118,18 +117,17 @@ describe("search", async () => {
     const human = search(store, { text: "wal checkpoints", by: "human" });
     expect(human.map((h) => h.link.key)).toEqual([key("https://bun.sh/docs/api/sqlite")]);
   });
-  test("finds a page by what tools reported about it, and names it by its search title", () => {
-    const wal = search(store, { text: "checkpoint starvation readers" });
-    expect(wal[0]?.link.key).toBe(key("https://www.sqlite.org/wal.html"));
-    expect(wal[0]?.about).toContain("checkpoint starvation");
-    expect(wal[0]?.best?.relation).toBeString(); // still explained by a sighting
-    expect(store.resolve("https://bun.sh/docs/api/sqlite")!.title).toBe("SQLite – Bun Docs");
+  test("links matching every word come before links matching some, even ones a person sent", () => {
+    // The agent's fetch of the WAL page asked "How does checkpointing work?"; the person's own
+    // message about the Bun docs matches only "work".
+    const hits = search(store, { text: "checkpointing work" }).map((h) => h.link.key);
+    expect(hits[0]).toBe(key("https://www.sqlite.org/wal.html"));
+    expect(hits).toContain(key("https://bun.sh/docs/api/sqlite"));
   });
-  test("page text alone does not make a link, and failed fetches and credentialed pages say nothing", () => {
+  test("what tools report about pages is not kept: search results and fetch summaries make no link and match nothing", () => {
     expect(store.resolve("https://litestream.io/")).toBeNull();
-    expect(search(store, { text: "litestream" })).toEqual([]);
-    expect(search(store, { text: "missingpageword" })).toEqual([]);
-    expect(store.db.query("SELECT count(*) AS n FROM pages WHERE title LIKE '%private replication%'").get()).toEqual({ n: 0 });
+    for (const text of ["litestream", "starvation", "missingpageword", "replication"]) expect(search(store, { text })).toEqual([]);
+    expect(store.resolve("https://bun.sh/docs/api/sqlite")!.title).toBe("Bun SQLite guide"); // named by the link an agent wrote
   });
   test("can leave out a session, for held-out evaluation", () => {
     expect(search(store, { text: "summarize arxiv" }).length).toBeGreaterThan(0);
