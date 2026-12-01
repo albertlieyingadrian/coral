@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SEARCH_ID, formatReport, getSearch, recordFeedback, recordSearch, report, type Who } from "../src/feedback.ts";
+import { SEARCH_ID, formatReport, getSearch, localDate, recordFeedback, recordSearch, report, trialDay, type Who } from "../src/feedback.ts";
 import { indexTranscripts } from "../src/indexer.ts";
 import { search } from "../src/search.ts";
 import { LinksStore } from "../src/store.ts";
@@ -195,6 +195,8 @@ describe("the command", () => {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     HOME: join(dir, "home"),
     TMPDIR: process.env.TMPDIR ?? "/tmp",
+    // The trial start below is a UTC date, so the command counts days in UTC too.
+    TZ: "UTC",
     OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"),
     OH_SPONGE_CONFIG: join(dir, "sponge.json"),
     OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts"),
@@ -247,5 +249,23 @@ describe("the command", () => {
     expect(text).toContain("Finds: 1 (the trial needs 5).");
     expect(text).toContain("“the reading list is handy”");
     expect(text).toContain("“vacuum” → https://www.postgresql.org/docs/current/sql-vacuum.html (not in Sponge yet)");
+  });
+});
+
+describe("trial days", () => {
+  test("count calendar days here, from day 1", () => {
+    // Built from local parts, so this holds in any time zone.
+    expect(trialDay("2026-11-30", new Date(2026, 10, 30, 0, 5))).toBe(1);
+    // An evening here is already the next day in UTC for anyone west of it.
+    expect(trialDay("2026-11-30", new Date(2026, 10, 30, 23, 55))).toBe(1);
+    expect(trialDay("2026-11-30", new Date(2026, 11, 1, 0, 5))).toBe(2);
+    // Across a night the clocks went back (a 25-hour day). bun test runs in UTC, so ask a zone that has one.
+    const zoned = Bun.spawnSync(
+      [process.execPath, "-e", `import { trialDay } from ${JSON.stringify(join(import.meta.dir, "..", "src", "feedback.ts"))}; console.log(trialDay("2026-10-31", new Date(2026, 10, 2, 12)), new Date(2026, 10, 2).getTimezoneOffset() - new Date(2026, 9, 31).getTimezoneOffset())`],
+      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", TZ: "America/Los_Angeles" } },
+    );
+    expect(zoned.stdout.toString()).toBe("3 60\n");
+    expect(trialDay("2026-11-30", new Date(2026, 10, 29, 12))).toBe(0);
+    expect(localDate(new Date(2026, 10, 30, 23, 55))).toBe("2026-11-30");
   });
 });

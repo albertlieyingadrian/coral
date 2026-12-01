@@ -332,7 +332,7 @@ export function report(store: LinksStore, options: ReportOptions): Report {
       noise.set(site, (noise.get(site) ?? 0) + 1);
     }
   const start = options.trialStart;
-  const day = start && !Number.isNaN(Date.parse(start)) ? Math.floor((now.getTime() - Date.parse(start)) / 864e5) + 1 : 0;
+  const day = start && DATE.test(start) ? trialDay(start, now) : 0;
 
   return {
     from,
@@ -369,7 +369,28 @@ export function report(store: LinksStore, options: ReportOptions): Report {
   };
 }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A date such as 2026-11-30 as midnight here: a trial starts on the person's calendar, not UTC's. */
+export function localMidnight(date: string): Date {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y!, m! - 1, d!);
+}
+
+/** The date here, as YYYY-MM-DD. */
+export function localDate(when = new Date()): string {
+  return `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
+}
+
+/** Which day of a trial `now` falls on, the start date being day 1, in calendar days here. */
+export function trialDay(start: string, now: Date): number {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Rounded, because a day with a clock change is 23 or 25 hours long.
+  return Math.round((today.getTime() - localMidnight(start).getTime()) / 864e5) + 1;
+}
+
+const dateText = (value: string) =>
+  (DATE.test(value) ? localMidnight(value) : new Date(value)).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -379,7 +400,7 @@ const wasnt = (n: number) => `${n} ${n === 1 ? "wasn't" : "weren't"}`;
 /** The report as text, for `oh-sponge report`. */
 export function formatReport(r: Report): string {
   const out: string[] = [];
-  out.push(r.trial ? `Sponge since ${day(r.trial.start)}: day ${r.trial.day} of the ${r.trial.days}-day trial.` : `Sponge since ${day(r.from)}.`);
+  out.push(r.trial ? `Sponge since ${dateText(r.trial.start)}: day ${r.trial.day} of the ${r.trial.days}-day trial.` : `Sponge since ${dateText(r.from)}.`);
   out.push("");
   const a = r.agents;
   if (!a.searches) out.push("No agent has searched Sponge yet.");
@@ -407,13 +428,13 @@ export function formatReport(r: Report): string {
     out.push("", "Misses, newest first:");
     for (const m of r.misses) {
       const place = m.where === "in Sponge" ? (m.rank ? `in Sponge, ranked ${m.rank}` : "in Sponge, but this search doesn't bring it up") : m.where;
-      out.push(`- ${day(m.at)}, ${m.by}: ${m.command === "recent" ? "recent" : `“${m.query}”`}${m.found ? ` → ${m.found} (${place})` : ""}`);
+      out.push(`- ${dateText(m.at)}, ${m.by}: ${m.command === "recent" ? "recent" : `“${m.query}”`}${m.found ? ` → ${m.found} (${place})` : ""}`);
       if (m.note) out.push(`  “${m.note}”`);
     }
   }
   if (r.notes.length) {
     out.push("", "Notes:");
-    for (const n of r.notes) out.push(`- ${day(n.at)}, ${n.by}: “${n.note}”`);
+    for (const n of r.notes) out.push(`- ${dateText(n.at)}, ${n.by}: “${n.note}”`);
   }
   if (r.noise.length) out.push("", `Flagged as noise: ${r.noise.map((n) => `${n.site} ×${n.count}`).join(", ")}`);
   return out.join("\n");

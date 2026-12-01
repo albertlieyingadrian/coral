@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.ts";
-import { SEARCH_ID, TRIAL, formatReport, getSearch, recordFeedback, recordSearch, report, type Verdict, type Who } from "./feedback.ts";
+import { SEARCH_ID, TRIAL, formatReport, getSearch, localMidnight, recordFeedback, recordSearch, report, type Verdict, type Who } from "./feedback.ts";
 import { indexTranscripts } from "./indexer.ts";
 import { count, list, search, snippet, terms, VIEWS, type Hit, type Query, type View } from "./search.ts";
 import { LinksStore, authorName } from "./store.ts";
@@ -67,7 +67,8 @@ function since(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const m = /^(\d+)\s*([hdwm])$/.exec(value.trim());
   if (m) return new Date(Date.now() - Number(m[1]) * { h: 36e5, d: 864e5, w: 6048e5, m: 2592e6 }[m[2] as "h" | "d" | "w" | "m"]).toISOString();
-  const t = Date.parse(value);
+  // A bare date means midnight here, as the person reads it.
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? localMidnight(value.trim()).getTime() : Date.parse(value);
   if (Number.isNaN(t)) throw new Error(`--since takes 7d, 24h, 2w or a date, not ${value}`);
   return new Date(t).toISOString();
 }
@@ -310,7 +311,7 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
       case "report": {
         const config = loadConfig();
         const start = config.trial?.start;
-        const from = since(values.since) ?? (start ? new Date(start).toISOString() : new Date(Date.now() - TRIAL.days * 864e5).toISOString());
+        const from = since(values.since) ?? (start ? localMidnight(start).toISOString() : new Date(Date.now() - TRIAL.days * 864e5).toISOString());
         const r = report(store, { since: from, trialStart: start });
         console.log(values.json ? JSON.stringify(r, null, 2) : formatReport(r));
         return 0;
