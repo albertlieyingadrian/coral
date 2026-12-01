@@ -15,7 +15,7 @@
  * Searches nobody judged leave with the research window (LinksStore.prune); judged searches and
  * all feedback stay.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { scrubText } from "./scrub.ts";
 import { search, type Query } from "./search.ts";
@@ -89,7 +89,8 @@ export const SEARCH_ID = /^s[2-9a-hjkmnp-z]{6}$/;
 
 function shortId(prefix: string): string {
   let id = prefix;
-  for (const b of randomBytes(6)) id += ID_CHARS[b % ID_CHARS.length];
+  // randomInt, not a random byte modulo 31, so every character is equally likely.
+  for (let i = 0; i < 6; i++) id += ID_CHARS[randomInt(ID_CHARS.length)];
   return id;
 }
 
