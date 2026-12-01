@@ -5,7 +5,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stampAt } from "@hraness/coral/hlc";
 import { formatReport, report } from "../src/feedback.ts";
@@ -38,8 +38,13 @@ const PERSON: Principal = { kind: "human", app: "oh-sponge" };
 const bytes = (s: string) => new TextEncoder().encode(s);
 const newId = () => randomBytes(8).toString("hex");
 
-function storeIn(dir = scratch(), retention: Record<string, number> = {}): LinksStore {
-  return new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, { now: () => NOW, retention });
+function storeIn(dir = scratch(), retention: Record<string, number> = {}, now: () => Date = () => NOW): LinksStore {
+  return new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, { now, retention });
+}
+/** A clock a test moves on, for a store where the person opens posts on later days. */
+function movable(): { now: () => Date; to: (ms: number) => void } {
+  let ms = NOW.getTime();
+  return { now: () => new Date(ms), to: (offset) => void (ms = NOW.getTime() + offset) };
 }
 
 /** Add a post as `oh-sponge post` does, its files' bytes coming from the command itself. */
@@ -195,7 +200,7 @@ describe("what a post may hold", () => {
     const file = (path: string, data = "x") => ({ path, bytes: bytes(data).byteLength, sha256: asFile(path, bytes(data)).sha256 });
     const files = { ...base, kind: "file" as const, body: undefined };
     expect(() => checkPost({ ...files, files: [] })).toThrow("needs its files");
-    expect(() => checkPost({ ...files, files: [file("a.html"), file("a.html")] })).toThrow("in the post twice");
+    expect(() => checkPost({ ...files, files: [file("a.html"), file("a.html")] })).toThrow("Two files would both be a.html");
     expect(() => checkPost({ ...files, files: [{ path: "a.html", bytes: 1, sha256: "nope" }] })).toThrow("has no size or hash");
     expect(() => checkPost({ ...files, files: [file("../escape.html")] })).toThrow("can't be a path");
     expect(checkPost({ ...files, files: [file("b/page.html"), file("chart.svg"), file("index.html")] }).entry).toBe("index.html");
@@ -206,6 +211,25 @@ describe("what a post may hold", () => {
     const text = bytes(`# Deploy\nexport TOKEN=${SECRETS.github}\n`);
     expect(credentialIn([asFile("notes.md", text)])).toBe("notes.md:2 holds what looks like a GitHub token. Take it out and post again.");
     expect(credentialIn([asFile("shot.png", text)])).toBeNull();
+  });
+
+  test("refuses two names that would be one file on a Mac, and a file where a folder goes", () => {
+    const base: PostInput = { id: newId(), at: NOW.toISOString(), by: CLAUDE, kind: "file", title: "Coverage", scope: SCOPE };
+    const file = (path: string) => ({ path, bytes: 1, sha256: asFile(path, bytes("x")).sha256 });
+    const check = (...paths: string[]) => () => checkPost({ ...base, files: paths.map(file) });
+    expect(check("Report.html", "report.html")).toThrow("Report.html and report.html would be one file on a Mac, which ignores case in names. Rename one.");
+    // One name in two Unicode spellings: an accented letter as one character, then as a letter and an accent.
+    expect(check("caf\u00e9.html", "cafe\u0301.html")).toThrow(/would be one file on a Mac\. Rename one\.$/);
+    expect(check("x.html", "x.html/a.png")).toThrow("x.html is a file, so x.html/a.png can't be inside it. Rename one.");
+    expect(check("shots.png/a.png", "Shots.png")).toThrow("Shots.png is a file, so shots.png/a.png can't be inside it. Rename one.");
+    expect(checkPost({ ...base, files: ["img/a.png", "img/b.png", "index.html"].map(file) }).files).toHaveLength(3);
+
+    const d = scratch();
+    mkdirSync(join(d, "a"));
+    mkdirSync(join(d, "b"));
+    writeFileSync(join(d, "a", "report.html"), "a");
+    writeFileSync(join(d, "b", "Report.html"), "b");
+    expect(() => gatherFiles(["a/report.html", "b/Report.html"], d)).toThrow("report.html and Report.html would be one file on a Mac");
   });
 });
 
@@ -227,6 +251,14 @@ describe("credentials in a posted file", () => {
     expect(findCredential(`![chart](data:image/png;base64,${b64}\n${SECRETS.github}\n`)).toEqual({ line: 2, what: "a GitHub token" });
     expect(findCredential(`data:image/png;base64,${b64}\n${"AKIA"}ABCDEFGHIJKLMNOP\n`)).toEqual({ line: 2, what: "an AWS key" });
     expect(findCredential(`one\ntwo\n<img src="data:image/png;base64,${b64}"> ${SECRETS.anthropic}`)).toEqual({ line: 3, what: "an API key" });
+  });
+
+  test("words after embedded data on its line are text again", () => {
+    const key = `${"AKIA"}ABCDEFGHIJKLMNOP`;
+    expect(findCredential(`data:image/png;base64,${b64} and the deploy key ${key}\n`)).toEqual({ line: 1, what: "an AWS key" });
+    expect(findCredential(`![chart](data:image/png;base64,${b64}) key ${key}`)).toEqual({ line: 1, what: "an AWS key" });
+    // A long run wrapped over whole lines is still one run of data.
+    expect(findCredential(`data:image/png;base64,${b64}\n${b64}\n${b64}${lookalike}==\n`)).toBeNull();
   });
 });
 
@@ -283,12 +315,19 @@ describe("versions and marks", () => {
   });
 
   test("opening counts once an hour; a title and a pin are the person's", () => {
-    const store = storeIn();
+    const clock = movable();
+    const store = storeIn(scratch(), {}, clock.now);
     const { thread } = put(store);
     expect(store.posts.mark(thread, "opened", at(0))).toBe(true);
+    clock.to(30 * 60_000);
     expect(store.posts.mark(thread, "opened", at(30 * 60_000))).toBe(false);
+    clock.to(2 * HOUR);
     expect(store.posts.mark(thread, "opened", at(2 * HOUR))).toBe(true);
     expect(store.posts.view(thread)!.openedAt).toBe(at(2 * HOUR));
+    // An open is never placed after now, or its files would outstay the rules.
+    clock.to(4 * HOUR);
+    expect(store.posts.mark(thread, "opened", at(400 * DAY))).toBe(true);
+    expect(store.posts.view(thread)!.openedAt).toBe(at(4 * HOUR));
     expect(() => store.posts.mark(thread, "opened", "yesterday-ish")).toThrow("opened is not a time");
 
     store.posts.mark(thread, "title", "  Coverage, by package  ");
@@ -313,6 +352,18 @@ describe("versions and marks", () => {
     expect(store.db.query("SELECT count(*) AS n FROM link_state WHERE key LIKE 'post:%'").get()).toEqual({ n: 0 });
     expect(store.db.query("SELECT count(*) AS n FROM links WHERE key LIKE 'post:%'").get()).toEqual({ n: 0 });
     expect(store.db.query("SELECT count(*) AS n FROM links").get()).toEqual({ n: 1 });
+  });
+
+  test("a name holds notes or posts, never both", () => {
+    const store = storeIn();
+    put(store, { name: "coverage" });
+    expect(() => note(store, "Coverage is measured per package.", { name: "coverage" })).toThrow("coverage already names a post here. Give this note another name.");
+    note(store, "The release job reads the site from main.", { name: "release" });
+    expect(() => put(store, { name: "release" })).toThrow("release already names a note here. Give this post another name.");
+    // In another repository the name is free.
+    expect(note(store, "Coverage is measured per package.", { name: "coverage", scope: OTHER, place: "acme/gadgets" }).created).toBe(true);
+    expect(store.posts.stats()).toMatchObject({ posts: 3, threads: 3 });
+    expect(readdirSync(postsDir(store))).toHaveLength(1);
   });
 });
 
@@ -357,10 +408,12 @@ describe("what is kept", () => {
   });
 
   test("an archived post leaves 30 days after it was archived, files and all", () => {
-    const store = storeIn();
+    const clock = movable();
+    const store = storeIn(scratch(), {}, clock.now);
     const { id, thread } = put(store);
     markAt(store, thread, "archived", true, NOW.getTime() + DAY);
     // Opened on day 3, so its files would otherwise stay until day 33.
+    clock.to(3 * DAY);
     store.posts.mark(thread, "opened", at(3 * DAY));
     expect(prune(store, 30.5)).toMatchObject({ posts: 0, postFiles: 0 });
     expect(prune(store, 31.5)).toMatchObject({ posts: 1, postFiles: 1 });
@@ -370,10 +423,12 @@ describe("what is kept", () => {
   });
 
   test("the newest version's files stay 30 days after the last open, and for good when pinned", () => {
-    const store = storeIn();
+    const clock = movable();
+    const store = storeIn(scratch(), {}, clock.now);
     const unopened = put(store);
     const opened = put(store);
     const pinned = put(store);
+    clock.to(10 * DAY);
     store.posts.mark(opened.thread, "opened", at(10 * DAY));
     store.posts.mark(pinned.thread, "pinned", true);
     expect(prune(store, 29).postFiles).toBe(0);
@@ -457,6 +512,49 @@ describe("what is kept", () => {
     store.posts.recordUse({ id: newId(), at: at(0), what: "brief", by: CLAUDE, session: "session-b", scope: SCOPE, shown: 3 });
     expect(prune(store, 29).uses).toBe(0);
     expect(prune(store, 31).uses).toBe(1);
+  });
+
+  test("a pin keeps an archived post, files and all, until it is unpinned", () => {
+    const store = storeIn();
+    const { id, thread } = put(store);
+    store.posts.mark(thread, "pinned", true);
+    markAt(store, thread, "archived", true, NOW.getTime() + DAY);
+    expect(prune(store, 60)).toMatchObject({ posts: 0, postFiles: 0 });
+    expect(store.posts.view(thread)).toMatchObject({ archived: true, pinned: true, filesHere: true });
+    expect(existsSync(join(postsDir(store), id))).toBe(true);
+    store.posts.mark(thread, "pinned", false);
+    expect(prune(store, 60)).toMatchObject({ posts: 1, postFiles: 1 });
+    expect(store.posts.view(thread)).toBeNull();
+  });
+
+  const asUser = process.getuid?.() === 0 ? test.skip : test;
+  asUser("a folder that can't be removed doesn't undo the prune, and a later prune removes it", () => {
+    const store = storeIn();
+    const { id, thread } = put(store);
+    markAt(store, thread, "archived", true, NOW.getTime() + DAY);
+    chmodSync(postsDir(store), 0o500);
+    try {
+      expect(prune(store, 32)).toMatchObject({ posts: 1, postFiles: 1 });
+    } finally {
+      chmodSync(postsDir(store), 0o700);
+    }
+    expect(store.posts.view(thread)).toBeNull();
+    expect(existsSync(join(postsDir(store), id))).toBe(true);
+    // No post claims the folder now, so the next prune removes it once it is an hour old.
+    utimesSync(join(postsDir(store), id), later(1), later(1));
+    expect(prune(store, 32).posts).toBe(0);
+    expect(existsSync(join(postsDir(store), id))).toBe(false);
+  });
+
+  test("prunes go on when something other than a folder is where posts' files go", () => {
+    const store = storeIn();
+    const { thread } = put(store);
+    markAt(store, thread, "archived", true, NOW.getTime() + DAY);
+    rmSync(postsDir(store), { recursive: true });
+    writeFileSync(postsDir(store), "not a folder");
+    expect(prune(store, 32)).toMatchObject({ posts: 1, postFiles: 1 });
+    expect(prune(store, 33).posts).toBe(0);
+    expect(() => put(store)).toThrow("something other than a folder is there");
   });
 });
 
@@ -580,5 +678,19 @@ describe("the brief", () => {
     const text = formatBrief(composeBrief(storeIn(d), placeOf(repo(join(d, "widgets"), { origin: "git@github.com:Acme/Widgets.git" })), NOW), NOW);
     expect(text.split("\n")).toHaveLength(2);
     expect(text).toStartWith("Sponge has nothing for acme/widgets yet");
+  });
+
+  test("counts every note and post in its first line, however many there are", () => {
+    const d = scratch();
+    const folder = repo(join(d, "widgets"), { origin: "git@github.com:Acme/Widgets.git" });
+    const store = storeIn(d);
+    for (let i = 0; i < 230; i++) note(store, `Fact ${i}.`, { at: at(-i * 60_000) });
+    for (let i = 0; i < 45; i++) put(store, { at: at(-i * 60_000), title: `Report ${i}` });
+    const brief = composeBrief(store, placeOf(folder), NOW);
+    expect(brief.notes.length + brief.more.notes).toBe(230);
+    expect(brief.posts.length + brief.more.posts).toBe(45);
+    const text = formatBrief(brief, NOW);
+    expect(text).toStartWith("Sponge brief for acme/widgets: 230 notes,");
+    expect(text).toContain("45 posts in 7 days");
   });
 });

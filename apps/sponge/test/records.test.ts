@@ -6,7 +6,7 @@ import { BadRecordError, putRecord } from "@hraness/coral/drop";
 import { getSearch, recordSearch } from "../src/feedback.ts";
 import { NewerRecordError, RECORD_FORMAT, applyRecord, newEnvelope, parseRecord, spongeDropFolders, takeIn, waitingCount, waitingSearch, type SpongeRecord } from "../src/records.ts";
 import { scrubText } from "../src/scrub.ts";
-import { LinksStore } from "../src/store.ts";
+import { authorName, LinksStore } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
 import { canonicalize } from "../src/url.ts";
 import { OWNER, SECRETS, tempDir } from "./fixture.ts";
@@ -439,5 +439,50 @@ describe("a post handed in", () => {
     hand(folder, { ...envelope(), kind: "post-mark", thread: "0123456789abcdef", field: "archived", value: true });
     expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
     expect(lastRefused(store)).toStartWith("no such post");
+  });
+
+  test("dated a few minutes ahead, is placed when it was taken in, so the person's next archive holds", () => {
+    const { store, folder, folders } = fresh();
+    const ahead = { ...post(), at: new Date(Date.now() + 4 * 60_000).toISOString() } as SpongeRecord;
+    putRecord([folder], ahead.id, ahead, [{ path: "report.html", data: PAGE }]);
+    expect(takeIn(store, folders)).toEqual({ taken: 1, refused: 0, left: 0 });
+    expect(Date.parse(store.posts.view(ahead.id)!.at)).toBeLessThanOrEqual(Date.now());
+    store.posts.mark(ahead.id, "archived", true);
+    expect(store.posts.view(ahead.id)!.archived).toBe(true);
+  });
+
+  test("an open is the person's, so one handed in is refused", () => {
+    const { store, folder, folders } = fresh();
+    const record = post();
+    putRecord([folder], record.id, record, [{ path: "report.html", data: PAGE }]);
+    takeIn(store, folders);
+    hand(folder, { ...envelope(), kind: "post-mark", thread: record.id, field: "opened", value: "2099-01-01T00:00:00.000Z" });
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
+    expect(lastRefused(store)).toContain("only the person's panel records an open");
+    expect(store.posts.view(record.id)!.openedAt).toBeNull();
+  });
+
+  test("an author is named only in identifiers, so no record can pass for the person", () => {
+    const { store, folder, folders } = fresh();
+    const forged = [
+      { kind: "agent", provider: "openai", app: "You" },
+      { kind: "agent", provider: "openai", app: "the person" },
+      { kind: "automation", via: "You" },
+      { kind: "agent", provider: "openai", app: "codex", model: "gpt-5 (You)" },
+    ] as Principal[];
+    for (const by of forged) {
+      const record = post({}, by);
+      putRecord([folder], record.id, record, [{ path: "report.html", data: PAGE }]);
+    }
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 4, left: 0 });
+    expect(store.posts.stats().posts).toBe(0);
+
+    // However a name got in, only the person's own records read as theirs.
+    for (const by of [...forged, { kind: "automation", via: "You-know-who" }, { kind: "agent", app: "  You  " }] as Principal[])
+      expect(authorName(by)).not.toMatch(/^You\b/);
+    expect(authorName({ kind: "automation", via: "task-notification" })).toBe("automation (task notification)");
+    expect(authorName({ kind: "agent", provider: "anthropic", app: "claude-code", model: "claude-opus-5-5" })).toBe("Claude Opus");
+    expect(authorName({ kind: "agent", provider: "openai", app: "codex", model: "gpt-5.1-codex" })).toBe("Codex gpt-5.1-codex");
+    expect(authorName({ kind: "human", via: "relay", app: "oh-sponge" })).toBe("You (via agent)");
   });
 });

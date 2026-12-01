@@ -77,19 +77,24 @@ const CREDENTIALS: [RegExp, string][] = [
   [/\bhttps?:\/\/[^\s/:@"'<>]+:(?![^\s@"'<>]*(?:password|passwd|pass|secret|token|x{3,}|\*{3,}|<|\$\{|\{\{))[^\s/@"'<>]{6,}@/i, "a password in an address"],
 ];
 
-/** An embedded file (`data:…;base64,…`) is data, and long runs of it can look like anything. */
-const EMBEDDED = /data:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,[A-Za-z0-9+/=\s]+/g;
+/**
+ * An embedded file (`data:…;base64,…`) is data, and long runs of it can look like anything. The
+ * run ends at the first character base64 doesn't use, or carries on over whole lines of nothing
+ * but base64, the way long runs are wrapped. Words after it on its line are text again.
+ */
+const EMBEDDED = /data:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,[A-Za-z0-9+/=]*(?:\r?\n[ \t]*[A-Za-z0-9+/=]+[ \t]*(?=\r?\n|$))*/g;
 
 /**
  * The first credential in a file's text, as a line number (from 1) and what it looks like. Null
  * when there is none. The credential itself is never returned, so nobody prints it.
  */
 export function findCredential(text: string): { line: number; what: string } | null {
-  // A match wholly inside embedded data is data. One that starts a line is still checked: an
-  // embedded run may wrap onto the next lines, and a credential can sit on the line after one.
+  // A match wholly inside embedded data is data. One that starts a line is still checked: a
+  // wrapped run takes in whole lines, and a credential can sit alone on the line after one.
   const embedded: [number, number][] = [];
   for (const m of text.matchAll(EMBEDDED)) embedded.push([m.index, m.index + m[0].length]);
-  const isData = (start: number, end: number) => text[start - 1] !== "\n" && embedded.some(([s, e]) => start >= s && end <= e);
+  const startsLine = (start: number) => /^[ \t]*$/.test(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
+  const isData = (start: number, end: number) => !startsLine(start) && embedded.some(([s, e]) => start >= s && end <= e);
   let first: { index: number; what: string } | null = null;
   for (const [re, what] of CREDENTIALS) {
     for (const m of text.matchAll(new RegExp(re.source, `${re.flags}g`))) {

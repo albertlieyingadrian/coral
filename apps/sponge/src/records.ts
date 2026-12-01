@@ -153,16 +153,27 @@ function textList(value: unknown, name: string, maxItems: number, max: number): 
   return value.map((v) => text(v, name, max));
 }
 
+/** An app, a provider or how something arrived: lower-case words joined by dashes, as `caller` writes them. */
+const WORD = /^[a-z][a-z0-9-]{0,39}$/;
+/** A model's id, such as claude-opus-5-5 or gpt-5.1-codex. */
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+
+function word(value: unknown, name: string, re: RegExp): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === "string" && re.test(value) ? value : bad(`bad ${name}`);
+}
+
+/** Who made a record. Only identifiers, so no record can name its author in words that read as someone else. */
 function principal(value: unknown): Principal {
   const v = value as Record<string, unknown> | null;
   if (!v || typeof v !== "object" || !(KINDS as readonly unknown[]).includes(v.kind)) return bad("no author");
   return {
     kind: v.kind as PrincipalKind,
-    provider: optionalText(v.provider, "provider", 60),
-    model: optionalText(v.model, "model", 120),
-    app: optionalText(v.app, "app", 60),
+    provider: word(v.provider, "provider", WORD),
+    model: word(v.model, "model", MODEL),
+    app: word(v.app, "app", WORD),
     subagent: v.subagent === true ? true : undefined,
-    via: optionalText(v.via, "via", 60),
+    via: word(v.via, "via", WORD),
   };
 }
 
@@ -326,10 +337,16 @@ export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false
     }
     case "post": {
       const by: Principal = handedIn && r.by.kind === "human" ? { kind: "human", via: "relay", app: r.by.app } : r.by;
-      const added = store.posts.add({ ...r.post, folder: r.post.folder ?? r.project, id: r.id, at: r.at, by, session: r.session }, handedIn ? "drop" : "cli", read);
+      // Never ahead of this Mac's clock: a version newer than the person's archive brings the
+      // post back, so one dated ahead would undo an archive the person makes in the meantime.
+      const at = handedIn ? new Date(Math.min(Date.parse(r.at), store.now().getTime())).toISOString() : r.at;
+      const added = store.posts.add({ ...r.post, folder: r.post.folder ?? r.project, id: r.id, at, by, session: r.session }, handedIn ? "drop" : "cli", read);
       return { kind: "post", ...added };
     }
     case "post-mark": {
+      // Opens are the person's, recorded by the panel where they open a post. They keep its files
+      // and count toward the open rate, so a session can't hand one in.
+      if (handedIn && r.field === "opened") return bad("only the person's panel records an open");
       if (!store.posts.view(r.thread)) return bad("no such post");
       const made = handedIn ? { id: `r${r.id}`, stamp: stampAt(Math.min(Date.parse(r.at), store.now().getTime()), `${store.device.id}~${r.id}`) } : undefined;
       return { kind: "post-mark", recorded: store.posts.mark(r.thread, r.field, r.value, made) };

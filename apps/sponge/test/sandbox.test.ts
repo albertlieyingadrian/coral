@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { withAccess, type Access } from "../src/cli.ts";
+import { stdinReader, withAccess, type Access } from "../src/cli.ts";
 import { LinksStore } from "../src/store.ts";
 import { OWNER, SECRETS, tempDir } from "./fixture.ts";
 
@@ -324,6 +324,16 @@ describe("posts and notes from a session that may only read the store", () => {
     expect(again.code).toBe(1);
     expect(again.err).toContain("Sponge never overwrites.");
     expect(readFileSync(join(w.dir, "work", "start", "index.html"), "utf8")).toBe("my own edit");
+
+    // A folder with anything else in it is refused too; one with only dot files is not.
+    mkdirSync(join(w.dir, "work", "mine"));
+    writeFileSync(join(w.dir, "work", "mine", "notes.txt"), "mine");
+    expect(run(w, ["copy", "coverage", "mine"], "agent").err).toContain("already has notes.txt.");
+    expect(readdirSync(join(w.dir, "work", "mine"))).toEqual(["notes.txt"]);
+    mkdirSync(join(w.dir, "work", "dotted"));
+    writeFileSync(join(w.dir, "work", "dotted", ".DS_Store"), "");
+    ok(run(w, ["copy", "coverage", "dotted"], "agent"));
+    expect(readdirSync(join(w.dir, "work", "dotted")).sort()).toEqual([".DS_Store", "img", "index.html"]);
   }, LONG);
 
   asUser("with no store at all, the brief says so in one line and does not fail", () => {
@@ -437,5 +447,29 @@ describe("when the store looked writable and the first write is refused", () => 
     await expect(withAccess(() => fake(false, closed), async () => { runs++; throw refusal(); })).rejects.toThrow("readonly");
     expect(runs).toBe(1);
     expect(closed).toEqual(["reader"]);
+  });
+});
+
+describe("standard input", () => {
+  const chunks = (...parts: Uint8Array[]) => {
+    const read = { count: 0 };
+    return { read, source: async function* () { read.count++; yield* parts; } };
+  };
+
+  test("is read once, so a command run again as a reader gets the same bytes", async () => {
+    const { read, source } = chunks(new TextEncoder().encode("# Plan\n"), new TextEncoder().encode("Step 3 needs your yes.\n"));
+    const stdin = stdinReader(source);
+    const first = await stdin(1000);
+    expect(new TextDecoder().decode(first)).toBe("# Plan\nStep 3 needs your yes.\n");
+    expect(await stdin(1000)).toBe(first);
+    expect(read.count).toBe(1);
+  });
+
+  test("past the limit, every read gets the same refusal", async () => {
+    const { read, source } = chunks(new Uint8Array(600), new Uint8Array(600));
+    const stdin = stdinReader(source);
+    await expect(stdin(1000)).rejects.toThrow("Standard input is over");
+    await expect(stdin(1000)).rejects.toThrow("Standard input is over");
+    expect(read.count).toBe(1);
   });
 });

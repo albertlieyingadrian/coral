@@ -254,17 +254,50 @@ export function asFile(path: string, data: Uint8Array): GatheredFile {
 const mb = (n: number) => `${(n / MB).toFixed(n < 10 * MB ? 1 : 0)} MB`;
 
 /**
+ * The paths of one post, checked as a Mac's disk compares names: case and Unicode normalization
+ * don't count, so `Report.html` and `report.html` are one file. `add` refuses a path that meets
+ * one already added: the same name, or a file where another path needs a folder.
+ */
+function postPaths() {
+  const files = new Map<string, string>();
+  const folders = new Map<string, string>();
+  const fold = (p: string) => p.normalize("NFC").toLowerCase();
+  return {
+    add(path: string): void {
+      const k = fold(path);
+      const same = files.get(k);
+      if (same !== undefined)
+        throw new PostError(
+          same === path
+            ? `Two files would both be ${path} in the post. Give them different names.`
+            : `${same} and ${path} would be one file on a Mac${same.toLowerCase() === path.toLowerCase() ? ", which ignores case in names" : ""}. Rename one.`,
+        );
+      const parts = k.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const above = files.get(parts.slice(0, i).join("/"));
+        if (above !== undefined) throw new PostError(`${above} is a file, so ${path} can't be inside it. Rename one.`);
+      }
+      const below = folders.get(k);
+      if (below !== undefined) throw new PostError(`${path} is a file, so ${below} can't be inside it. Rename one.`);
+      for (let i = 1; i < parts.length; i++) folders.set(parts.slice(0, i).join("/"), path);
+      files.set(k, path);
+    },
+  };
+}
+
+/**
  * Read what `post` was given: files, and folders of them. A folder given alone becomes the post's
  * top level; otherwise each target keeps its own name. Names starting with a dot are left out, and
  * links inside a folder are not followed.
  */
 export function gatherFiles(targets: string[], cwd: string): GatheredFile[] {
   const out: GatheredFile[] = [];
+  const paths = postPaths();
   let total = 0;
   const add = (path: string, from: string) => {
     if (!safeRelativePath(path)) throw new PostError(`${path} can't be a path in a post: use plain names at most 8 folders deep.`);
     if (!fileType(path)) throw new PostError(`${path}: a post holds ${Object.keys(TYPES).join(", ")} files.`);
-    if (out.some((f) => f.path === path)) throw new PostError(`Two files would both be ${path} in the post. Give them different names.`);
+    paths.add(path);
     if (out.length >= LIMITS.files) throw new PostError(`A post holds at most ${LIMITS.files} files.`);
     const st = statSync(from);
     if (st.size > LIMITS.fileBytes) throw new PostError(`${path} is ${mb(st.size)}; a post's files are at most ${mb(LIMITS.fileBytes)} each.`);
@@ -480,11 +513,12 @@ export function checkPost(p: PostInput): PostInput {
       if (!files.length) throw new PostError("A file post needs its files.");
       if (files.length > LIMITS.files) throw new PostError(`A post holds at most ${LIMITS.files} files.`);
       const seen = new Set<string>();
+      const paths = postPaths();
       let total = 0;
       for (const f of files) {
         if (!safeRelativePath(f.path)) throw new PostError(`${String(f.path)} can't be a path in a post.`);
         if (!fileType(f.path)) throw new PostError(`${f.path}: a post holds ${Object.keys(TYPES).join(", ")} files.`);
-        if (seen.has(f.path)) throw new PostError(`${f.path} is in the post twice.`);
+        paths.add(f.path);
         seen.add(f.path);
         if (!Number.isSafeInteger(f.bytes) || f.bytes < 0 || !/^[0-9a-f]{64}$/.test(f.sha256)) throw new PostError(`${f.path} has no size or hash.`);
         if (f.bytes > LIMITS.fileBytes) throw new PostError(`${f.path} is ${mb(f.bytes)}; a post's files are at most ${mb(LIMITS.fileBytes)} each.`);

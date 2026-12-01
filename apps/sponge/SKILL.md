@@ -67,7 +67,7 @@ oh-sponge note "The release job reads the site from main when it publishes, not 
 oh-sponge note --global "host-run queues heavy checks; run broad suites through it, not directly."
 ```
 
-A good note is a fact the next session would otherwise spend time finding: a decision and its reason, a trap, where something lives, a command that works. Write one to three sentences that make sense without this conversation; the first line is its title. A note belongs to the repository you are in; `--global` is for facts about the Mac.
+A good note is a fact the next session would otherwise spend time finding: a decision and its reason, a trap, where something lives, a command that works. Write one to three sentences that make sense without this conversation; the first line is its title. A note belongs to the repository you are in; `--global` is for facts about the Mac. For a fact that changes, such as which release a fix ships in, name the note with `--as NAME`: a later note to the same name takes its place.
 
 Don't note what the repository already says (its README, agent instructions or history), what you are doing right now, or anything private or secret. The person sees every note in Sponge and can delete it. Notes leave after 90 days unless the person pins one.
 
@@ -78,7 +78,7 @@ oh-sponge posts                      # posts for the person, newest first
 oh-sponge posts coverage --repo      # matching words, in this repository
 oh-sponge posts --notes --repo       # notes for this repository and the whole Mac
 oh-sponge show coverage              # why, from which session, its files' paths, other versions
-oh-sponge copy coverage ./start      # copy its files into an empty folder to build on
+oh-sponge copy coverage ./start      # copy its files into a new or empty folder to build on
 ```
 
 Refer to a post by its name or by the id that `posts` prints. `show` prints the paths of Sponge's copy, which you can read directly; never edit them, since `copy` is for changing them.
@@ -144,7 +144,7 @@ Run these commands as usual, without asking for approval first. Where your sessi
 
 Saved links, links a person sent, and links an agent sent a person are kept for good. The person's own work (PRs, CI, previews, dashboards, their own sites, local servers) is kept 14 days, even when they sent it; saving one keeps it. Everything else agents mentioned or opened is kept 30 days. `oh-sponge show URL` says how long a link stays.
 
-A post's title, reason and origin stay. Its files stay 30 days after the person last opened it, or after it was posted if they never did, and an earlier version's files 7 days after the next version. Pinned posts keep theirs. Archived posts leave after 30 days, and notes after 90.
+A post's title, reason and origin stay. Its files stay 30 days after the person last opened it, or after it was posted if they never did, and an earlier version's files 7 days after the next version. Pinned posts keep theirs. Archived posts leave after 30 days and notes after 90, unless pinned.
 
 ## Care
 

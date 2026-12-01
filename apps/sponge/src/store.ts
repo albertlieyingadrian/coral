@@ -350,12 +350,24 @@ export function addressWords(url: string): string {
   }
 }
 
+/**
+ * Who did something, as people read it. Only a person's own records read as "You": an
+ * automation or an agent always says what it is first, whatever its record calls it, since a
+ * sandboxed session can hand in a record that claims any app or route.
+ */
 export function authorName(by: Principal): string {
   if (by.kind === "human") return by.via === "relay" ? "You (via agent)" : "You";
-  if (by.kind === "automation") return by.via ? by.via.replace(/-/g, " ") : "automation";
-  const model = by.model ?? "";
+  const word = (s: string | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "").slice(0, 40);
+  if (by.kind === "automation") {
+    const via = word(by.via);
+    return via ? `automation (${via.replace(/-/g, " ")})` : "automation";
+  }
+  const model = (by.model ?? "").replace(/[^A-Za-z0-9._:-]+/g, "").slice(0, 60);
   const family = /claude-(opus|sonnet|haiku|fable)/.exec(model)?.[1];
-  const name = family ? `Claude ${family[0]!.toUpperCase()}${family.slice(1)}` : by.app === "codex" ? `Codex${model ? " " + model : ""}` : by.app === "claude-code" ? "Claude" : by.app ?? "agent";
+  const app = word(by.app);
+  const name = family
+    ? `Claude ${family[0]!.toUpperCase()}${family.slice(1)}`
+    : app === "codex" ? `Codex${model ? " " + model : ""}` : app === "claude-code" ? "Claude" : app ? `agent (${app})` : "agent";
   return by.subagent ? `${name} (subagent)` : by.via === "peer" ? `${name} (peer)` : name;
 }
 
@@ -540,6 +552,8 @@ export class LinksStore {
   prune(options: { now?: Date; dryRun?: boolean } = {}): PruneResult {
     const now = options.now ?? this.now();
     const r = this.retention;
+    let result: PruneResult;
+    let folders: string[];
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const before = (this.db.query("SELECT count(*) AS n FROM links").get() as { n: number }).n;
@@ -568,14 +582,22 @@ export class LinksStore {
       const posts = this.posts.prune(now);
       if (!options.dryRun) this.setMeta("pruned_at", now.toISOString());
       this.db.exec(options.dryRun ? "ROLLBACK" : "COMMIT");
-      // Files go once the rows that held them are gone: a crash in between leaves folders no row
-      // claims, and the next prune removes those.
-      if (!options.dryRun) this.posts.removeFolders(posts.folders, now);
-      return { sightings: gone.length, links: before - after, searches, posts: posts.posts, postFiles: posts.files, postBytes: posts.bytes, uses: posts.uses };
+      result = { sightings: gone.length, links: before - after, searches, posts: posts.posts, postFiles: posts.files, postBytes: posts.bytes, uses: posts.uses };
+      folders = posts.folders;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      if (this.db.inTransaction) this.db.exec("ROLLBACK");
       throw error;
     }
+    // Files go once the rows that held them are gone. A folder that can't go now (or a crash in
+    // between) leaves one no row claims, and a later prune removes it, so this never fails the prune.
+    if (!options.dryRun) {
+      try {
+        this.posts.removeFolders(folders, now);
+      } catch {
+        // left for the next prune
+      }
+    }
+    return result;
   }
 
   /** Prune if the last prune was more than an hour ago. Indexing calls this after every pass. */

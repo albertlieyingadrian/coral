@@ -6,7 +6,7 @@
  * other sessions, so `brief` prints them as quoted leads with their author and age, never as
  * something to do.
  */
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ago, size, when } from "./format.ts";
 import { LIMITS, PostError, STDIN_TYPES, addressKind, asFile, checkPost, credentialIn, gatherFiles, placeOf, postRef, type GatheredFile, type Place, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
@@ -250,11 +250,21 @@ function linksHere(store: LinksStore, place: Place, since: string): { url: strin
 
 export function composeBrief(store: LinksStore, place: Place, now: Date): Brief {
   const posts = store.posts;
-  const notes = posts.list({ scope: place.scope, kinds: ["note"], pinnedFirst: true, limit: 200 });
-  const globalNotes = place.scope ? posts.list({ scope: null, kinds: ["note"], pinnedFirst: true, limit: 200 }) : [];
+  // No section shows more than the brief has lines; the header counts them all.
+  const notesF = { scope: place.scope, kinds: ["note"] as PostKind[], pinnedFirst: true, limit: BRIEF_LINES };
+  const globalF = { scope: null, kinds: ["note"] as PostKind[], pinnedFirst: true, limit: BRIEF_LINES };
+  const madeF = { scope: place.scope, kinds: FOR_PERSON, since: new Date(now.getTime() - BRIEF.postDays * DAY_MS).toISOString(), limit: BRIEF_LINES };
+  const notes = posts.list(notesF);
+  const globalNotes = place.scope ? posts.list(globalF) : [];
   const links = linksHere(store, place, new Date(now.getTime() - BRIEF.linkDays * DAY_MS).toISOString());
-  const made = posts.list({ scope: place.scope, kinds: FOR_PERSON, since: new Date(now.getTime() - BRIEF.postDays * DAY_MS).toISOString(), limit: 200 });
-  const shown = briefShares({ notes: notes.length, globalNotes: globalNotes.length, links: links.length, posts: made.length });
+  const made = posts.list(madeF);
+  const have = {
+    notes: notes.length < BRIEF_LINES ? notes.length : posts.count(notesF),
+    globalNotes: globalNotes.length < BRIEF_LINES ? globalNotes.length : posts.count(globalF),
+    links: links.length,
+    posts: made.length < BRIEF_LINES ? made.length : posts.count(madeF),
+  };
+  const shown = briefShares(have);
   return {
     place,
     notes: notes.slice(0, shown.notes),
@@ -262,10 +272,10 @@ export function composeBrief(store: LinksStore, place: Place, now: Date): Brief 
     links: links.slice(0, shown.links),
     posts: made.slice(0, shown.posts),
     more: {
-      notes: notes.length - shown.notes,
-      globalNotes: globalNotes.length - shown.globalNotes,
-      links: links.length - shown.links,
-      posts: made.length - shown.posts,
+      notes: have.notes - shown.notes,
+      globalNotes: have.globalNotes - shown.globalNotes,
+      links: have.links - shown.links,
+      posts: have.posts - shown.posts,
     },
   };
 }
@@ -444,8 +454,14 @@ export function copy(ctx: PostContext, ref: string | undefined, dest: string | u
   if (!v.folderPath) throw new PostError(`The files of “${view.title}” are gone from this Mac.`);
   const files = JSON.parse(v.files) as { path: string }[];
   const target = resolve(ctx.cwd, dest);
-  const taken = files.filter((f) => existsSync(join(target, f.path)) || lstatSync(join(target, f.path), { throwIfNoEntry: false }));
-  if (taken.length) throw new PostError(`${target} already has ${taken.map((f) => f.path).slice(0, 5).join(", ")}${taken.length > 5 ? "…" : ""}. Copy into an empty folder; Sponge never overwrites.`);
+  // Into a new or empty folder only, so every folder on the way to a file is one this copy made,
+  // never a link someone left that leads elsewhere. A post's paths never start with a dot, so
+  // dot files already there (.DS_Store, .git) are never in the way.
+  if (existsSync(target) || lstatSync(target, { throwIfNoEntry: false })) {
+    if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw new PostError(`${target} is not a folder. Copy into a new or empty folder.`);
+    const there = readdirSync(target).filter((n) => !n.startsWith("."));
+    if (there.length) throw new PostError(`${target} already has ${there.slice(0, 5).join(", ")}${there.length > 5 ? "…" : ""}. Copy into a new or empty folder. Sponge never overwrites.`);
+  }
   for (const f of files) {
     mkdirSync(dirname(join(target, f.path)), { recursive: true });
     copyFileSync(join(v.folderPath, f.path), join(target, f.path), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
@@ -477,7 +493,9 @@ export function markPost(ctx: PostContext, command: "archive" | "unarchive" | "r
   }
   const applied = ctx.commit({ ...ctx.envelope(), kind: "post-mark", thread: view.thread, field, value });
   const done = {
-    archive: `Archived “${view.title}”. It leaves Sponge in ${ctx.store!.retention.archivedDays} days unless it is put back (unarchive) or a new version is posted.`,
+    archive: view.pinned
+      ? `Archived “${view.title}”. It is pinned, so it stays in Sponge until it is unpinned.`
+      : `Archived “${view.title}”. It leaves Sponge in ${ctx.store!.retention.archivedDays} days unless it is put back (unarchive) or a new version is posted.`,
     unarchive: `Back on the list: “${view.title}”.`,
     rename: `Renamed “${view.title}” to “${value}”.`,
     pin: `Pinned “${view.title}”: it stays${view.kind === "note" ? "" : ", files and all,"} until it is unpinned.`,

@@ -75,7 +75,7 @@ oh-sponge note "The release job reads the site from main when it publishes, not 
 - **Files are copied** into the store's folder when posted. Agents write in worktrees and temporary folders that are deleted within days, so a reference would rot.
 - **A name makes a post updatable.** `--as coverage` names the post within its repository. Posting to that name again adds a version; the list shows the newest and an open tab reloads. Earlier versions keep their files for 7 days.
 - **Posts are immutable records**, like sightings, and two devices' posts merge as a union. What the person does to a post (opened, archived, pinned, renamed) is a mark.
-- **Retention.** Post rows are small and stay. Archived posts leave after 30 days, and notes after 90 unless pinned. Files leave 30 days after they were last opened (or posted, when never opened) unless pinned, and all posts' files together stay under 500 MB, least recently opened first. A post whose files are gone keeps its title, reason and origin.
+- **Retention.** Post rows are small and stay. Archived posts leave after 30 days and notes after 90, unless pinned. Files leave 30 days after they were last opened (or posted, when never opened) unless pinned, and all posts' files together stay under 500 MB, least recently opened first. A post whose files are gone keeps its title, reason and origin.
 - **Limits.** 10 MB a file; 25 MB and 200 files a post; 120 characters a title. Text goes through the same credential scrubbing as sightings. A text file that holds a credential is refused, with the line that holds it.
 
 ### Writing from a sandbox

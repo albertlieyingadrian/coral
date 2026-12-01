@@ -120,8 +120,10 @@ export class PostStore {
     const p = checkPost(input);
     const thread = threadOf(p.id, p.name, p.scope);
     if (this.has(p.id)) return { created: false, thread };
+    if (p.name) this.sameClass(thread, p.kind, p.name);
     let staged: string | null = null;
     if (p.kind === "file") {
+      this.root(true); // a folder that can't hold files fails here, before the files are read
       const files = p.files!.map((f) => {
         const data = read(f);
         if (data.byteLength !== f.bytes || createHash("sha256").update(data).digest("hex") !== f.sha256) throw new PostError(`${f.path} does not match the post.`);
@@ -134,6 +136,7 @@ export class PostStore {
     try {
       const created = write(this.db, () => {
         if (this.has(p.id)) return false;
+        if (p.name) this.sameClass(thread, p.kind, p.name); // again under the lock, before the files move
         if (staged) {
           const target = join(this.root(true)!, p.id);
           // A folder here without a row was left by an apply that did not finish.
@@ -160,7 +163,20 @@ export class PostStore {
     }
   }
 
-  /** The folder posts' files are kept in, made on first use. Null when this store keeps none. */
+  /**
+   * A name holds notes or posts, never both. Otherwise a note's retention would take a post's
+   * files with it, and a note would stand in a post's place on the person's list.
+   */
+  private sameClass(thread: string, kind: PostKind, name: string): void {
+    const other = this.db.query("SELECT kind FROM posts WHERE thread = ? LIMIT 1").get(thread) as { kind: PostKind } | null;
+    if (other && (other.kind === "note") !== (kind === "note"))
+      throw new PostError(`${name} already names ${other.kind === "note" ? "a note" : "a post"} here. Give this ${kind === "note" ? "note" : "post"} another name.`);
+  }
+
+  /**
+   * The folder posts' files are kept in, made on first use. Null when this store keeps none.
+   * Something other than a folder there (a file, or a link to a folder) is refused, not followed.
+   */
   private root(create: boolean): string | null {
     if (!this.filesDir) {
       if (create) throw new PostError("This store keeps no files.");
@@ -174,7 +190,8 @@ export class PostStore {
       } catch (error) {
         throw refused(error) ? new FilesRefusedError(this.filesDir, error) : error;
       }
-    } else if (!st.isDirectory()) throw new Error(`${this.filesDir} is not a folder.`);
+    } else if (!st.isDirectory())
+      throw new Error(`Sponge keeps posts' files in ${this.filesDir}, and something other than a folder is there. Move it aside and Sponge makes the folder again.`);
     return this.filesDir;
   }
 
@@ -187,14 +204,19 @@ export class PostStore {
     } catch (error) {
       throw refused(error) ? new FilesRefusedError(dir, error) : error;
     }
+    let path = "";
     try {
       for (const f of files) {
+        path = f.path;
         const target = join(dir, f.path);
         mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
         writeFileSync(target, f.data, { mode: 0o600, flag: "wx" });
       }
     } catch (error) {
       rmSync(dir, { recursive: true, force: true });
+      // checkPost refuses paths that meet; this catches any it missed, as a fault in the post.
+      if (["EEXIST", "ENOTDIR", "EISDIR"].includes((error as { code?: string } | null)?.code ?? ""))
+        throw new PostError(`${path} meets another of the post's paths on this Mac: two names for one file, or a file where a folder goes. Rename one.`);
       throw error;
     }
     return dir;
@@ -215,7 +237,8 @@ export class PostStore {
     else {
       const at = typeof value === "string" ? Date.parse(value) : NaN;
       if (Number.isNaN(at)) throw new PostError("opened is not a time");
-      clean = new Date(at).toISOString();
+      // Never ahead of now: a post's files stay for a while after its last open.
+      clean = new Date(Math.min(at, this.store.now().getTime())).toISOString();
     }
     return write(this.db, () => {
       if (field === "opened") {
@@ -292,8 +315,9 @@ export class PostStore {
   prune(now: Date): PostPrune {
     const r = this.store.retention;
     const out: PostPrune = { posts: 0, files: 0, bytes: 0, uses: 0, folders: [] };
+    // A pin keeps a post or note, archived or not, until it is unpinned.
     const leaving = this.db
-      .query("SELECT thread FROM threads WHERE (archived = 1 AND archived_at < ?) OR (kind = 'note' AND pinned = 0 AND last_at < ?)")
+      .query("SELECT thread FROM threads WHERE pinned = 0 AND ((archived = 1 AND archived_at < ?) OR (kind = 'note' AND last_at < ?))")
       .all(cutoff(now, r.archivedDays), cutoff(now, r.notesDays)) as { thread: string }[];
     for (const { thread } of leaving) {
       for (const p of this.db.query("SELECT id, bytes, files_here FROM posts WHERE thread = ?").all(thread) as { id: string; bytes: number; files_here: number }[]) {
@@ -344,9 +368,17 @@ export class PostStore {
     return out;
   }
 
-  /** Remove the folders of posts whose files left, and any folder no post claims that is over an hour old. */
+  /**
+   * Remove the folders of posts whose files left, and any folder no post claims that is over an
+   * hour old. A folder that can't be removed now is no post's any more, so a later pass removes it.
+   */
   removeFolders(ids: string[], now: Date): void {
-    const root = this.root(false);
+    let root: string | null;
+    try {
+      root = this.root(false);
+    } catch {
+      return; // not a folder; posting says so
+    }
     if (!root) return;
     for (const id of ids) if (RECORD_ID.test(id)) rmSync(join(root, id), { recursive: true, force: true });
     let names: string[];
@@ -399,6 +431,22 @@ export class PostStore {
 
   list(f: PostFilter = {}): PostView[] {
     if (!this.available) return [];
+    const { where, args } = this.filter(f);
+    const order = f.pinnedFirst ? "t.pinned DESC, t.last_at DESC" : "t.last_at DESC";
+    const rows = this.db
+      .query(`${PostStore.VIEW}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order}, t.thread LIMIT ?`)
+      .all(...args, f.limit ?? 25) as any[];
+    return rows.map((r) => this.toView(r));
+  }
+
+  /** How many posts `list` would find without a limit. */
+  count(f: PostFilter = {}): number {
+    if (!this.available) return 0;
+    const { where, args } = this.filter(f);
+    return (this.db.query(`SELECT count(*) AS n FROM threads t JOIN posts p ON p.id = t.latest${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`).get(...args) as { n: number }).n;
+  }
+
+  private filter(f: PostFilter): { where: string[]; args: (string | number | null)[] } {
     const where: string[] = [];
     const args: (string | number | null)[] = [];
     if (f.scope !== undefined) {
@@ -426,11 +474,7 @@ export class PostStore {
       where.push("(p.title LIKE ? ESCAPE '\\' OR coalesce(p.why, '') LIKE ? ESCAPE '\\' OR coalesce(p.body, '') LIKE ? ESCAPE '\\' OR coalesce(p.name, '') LIKE ? ESCAPE '\\' OR coalesce(p.place, '') LIKE ? ESCAPE '\\' OR coalesce(t.title, '') LIKE ? ESCAPE '\\' OR coalesce(p.url, '') LIKE ? ESCAPE '\\')");
       args.push(like, like, like, like, like, like, like);
     }
-    const order = f.pinnedFirst ? "t.pinned DESC, t.last_at DESC" : "t.last_at DESC";
-    const rows = this.db
-      .query(`${PostStore.VIEW}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order}, t.thread LIMIT ?`)
-      .all(...args, f.limit ?? 25) as any[];
-    return rows.map((r) => this.toView(r));
+    return { where, args };
   }
 
   /** How many posts a session made since a time, for the reminder to update a named post instead. */

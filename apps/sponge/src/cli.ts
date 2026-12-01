@@ -47,9 +47,10 @@ Show the person something, or tell later sessions something:
       --type md|html|txt|csv|json|svg   What - (standard input) holds
       --open                    Show it at once (only when the person asked to see it)
   oh-sponge note TEXT           Leave a fact for later sessions in this repository   [--global]
+      --as NAME                 Keep one note current: a note to the same name takes its place
   oh-sponge posts [WORDS]       Posts, newest first   [--repo] [--notes] [--since 7d] [--all]
   oh-sponge show NAME|ID        One post: why, from where, its files' paths and other versions
-  oh-sponge copy NAME|ID DIR    Copy a post's files into an empty folder, to start from them
+  oh-sponge copy NAME|ID DIR    Copy a post's files into a new or empty folder, to start from them
   oh-sponge pin|unpin|archive|unarchive NAME|ID     oh-sponge rename NAME|ID TITLE
   oh-sponge guide               What to post, what to keep out, and how to read notes
 
@@ -93,7 +94,8 @@ What is kept (change the days under "retention" in ~/.config/oh/sponge.json):
   for good   anything saved, what you sent, and what agents sent you; posts' titles and reasons
   90 days    notes, unless pinned
   30 days    everything else agents mentioned or opened, and what subagents found; archived
-             posts; a post's files after it was last opened (pinned ones stay), up to 500 MB
+             posts, unless pinned; a post's files after it was last opened (pinned ones stay),
+             up to 500 MB
   14 days    your own work and other noise: your PRs, CI, previews, dashboards, your sites,
              local servers, even when you sent them (save one to keep it)
   7 days     the files of a post's earlier versions
@@ -618,16 +620,26 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
   }
 }
 
-/** Standard input, refused past `maxBytes`. */
-async function readStdin(maxBytes: number): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for await (const chunk of process.stdin as AsyncIterable<Uint8Array>) {
-    bytes += chunk.byteLength;
-    if (bytes > maxBytes) throw new PostError(`Standard input is over ${maxBytes / 1e6} MB, the most one file may hold.`);
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
+/**
+ * A reader of standard input, refused past `maxBytes`. Standard input can be read once, and a
+ * command that withAccess runs again as a reader asks for it again, so every call after the
+ * first gets the same bytes, or the same refusal.
+ */
+export function stdinReader(source: () => AsyncIterable<Uint8Array>): (maxBytes: number) => Promise<Uint8Array> {
+  let read: Promise<Uint8Array> | undefined;
+  return (maxBytes) =>
+    (read ??= (async () => {
+      const chunks: Uint8Array[] = [];
+      let bytes = 0;
+      for await (const chunk of source()) {
+        bytes += chunk.byteLength;
+        if (bytes > maxBytes) throw new PostError(`Standard input is over ${maxBytes / 1e6} MB, the most one file may hold.`);
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    })());
 }
+
+const readStdin = stdinReader(() => process.stdin as AsyncIterable<Uint8Array>);
 
 if (import.meta.main) process.exit(await main());
