@@ -36,6 +36,12 @@ Without those variables, Sponge reads the transcripts in `~/.claude/projects` an
 - `bun apps/sponge/src/build.ts --compile OUT` builds one program with the page inside it, which needs no Bun or source to run.
 - [`apps/sponge/SKILL.md`](apps/sponge/SKILL.md) teaches an agent the commands. Install it as a skill for Claude Code or Codex.
 
+An agent's sandbox often lets a session read your files and write only in its working folder and the temporary folders. Sponge works there too:
+
+- `search`, `recent`, `show`, `stats`, `report` and `export` read the store and change no file near it.
+- `add`, `archive`, `unarchive`, `rename` and `feedback` answer `Handed in`. They leave a small record in a private temporary folder, and the next `oh-sponge` that runs outside the sandbox applies it. A search is counted the same way.
+- `index`, `prune`, `import` and `serve` run outside the sandbox.
+
 ## What Sponge keeps
 
 - The reading list holds the links a person sent or saved and the links agents sent a person in their replies. A person's own work stays off it: their pull requests, CI runs, previews, dashboards and sites.
@@ -48,7 +54,8 @@ Without those variables, Sponge reads the transcripts in `~/.claude/projects` an
 
 `packages/coral` exports:
 
-- `@hraness/coral/sqlite`: a store with numbered migrations that copies the file before each upgrade
+- `@hraness/coral/sqlite`: a store with numbered migrations that copies the file before each upgrade, and that a program without write access to its folder can still read
+- `@hraness/coral/drop`: a private temporary folder where a program that may not write a store leaves records, with files, for one that may. The reader checks each one as untrusted input
 - `@hraness/coral/hlc`: hybrid logical clocks
 - `@hraness/coral/serve`: `serveLocal`, a Bun server that answers only on 127.0.0.1 under a secret path, checks `Host`, `Origin` and `Sec-Fetch-Site`, accepts only JSON writes and sends a strict content security policy
 - `@hraness/coral/ui` and `@hraness/coral/ui/tokens.css`: dark design tokens and a few React parts

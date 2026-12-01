@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./sqlite": "./src/sqlite.ts",
+    "./drop": "./src/drop.ts",
     "./hlc": "./src/hlc.ts",
     "./serve": "./src/serve.ts",
     "./ui": "./ui/index.tsx",

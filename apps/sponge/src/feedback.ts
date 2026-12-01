@@ -105,10 +105,25 @@ function fromRow(r: SearchRow): SearchRecord {
   };
 }
 
-/** Keep a search with what it showed, and return the id to give feedback with. */
+/** A search was given an id where it ran, and the store already holds a different search under it. */
+export class SearchIdTakenError extends Error {
+  constructor() {
+    super("Another search has that id.");
+  }
+}
+
+/** A new id for a search, for a caller that has to name the search before the store can record it. */
+export function newSearchId(): string {
+  return shortId("s");
+}
+
+/**
+ * Keep a search with what it showed, and return the id to give feedback with. `id` is for a
+ * search that was already given its id where it ran (records.ts); recording it again changes nothing.
+ */
 export function recordSearch(
   store: LinksStore,
-  input: { by: Who; command: SearchCommand; query: string; filters: Filters; results: string[]; at?: string },
+  input: { by: Who; command: SearchCommand; query: string; filters: Filters; results: string[]; at?: string; id?: string },
 ): string {
   const at = input.at ?? store.now().toISOString();
   const insert = store.db.query(
@@ -118,6 +133,13 @@ export function recordSearch(
     at, input.by.kind, input.by.app ?? null, input.by.session ?? null, input.command, scrubText(input.query.trim()).slice(0, 500),
     JSON.stringify(compact(input.filters)), JSON.stringify(input.results.slice(0, MAX_RESULTS)),
   ] as const;
+  if (input.id !== undefined) {
+    if (!SEARCH_ID.test(input.id)) throw new Error("Not a search id.");
+    if (insert.run(input.id, ...row).changes) return input.id;
+    const before = getSearch(store, input.id);
+    if (before && before.at === at && before.query === row[5]) return input.id;
+    throw new SearchIdTakenError();
+  }
   for (let attempt = 0; attempt < 5; attempt++) {
     const id = shortId("s");
     if (insert.run(id, ...row).changes) return id;

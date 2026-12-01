@@ -32,6 +32,16 @@ export class Clock {
   }
 }
 
+/**
+ * A stamp for a change made at a known time that reaches this clock later, such as a record
+ * handed in by a program that could not write the store. It takes its place by when it was made,
+ * so a change the person made afterwards still wins. `source` names where it came from and must
+ * differ between two such changes, since both carry counter 0.
+ */
+export function stampAt(ms: number, source: string): string {
+  return format(ms, 0, source);
+}
+
 function format(ms: number, counter: number, device: string): string {
   return `${String(ms).padStart(13, "0")}${String(counter).padStart(4, "0")}-${device}`;
 }

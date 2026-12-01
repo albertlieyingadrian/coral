@@ -16,7 +16,7 @@ import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { Clock } from "@hraness/coral/hlc";
-import { openStore, write, type Migration } from "@hraness/coral/sqlite";
+import { openStore, openStoreToRead, write, type Migration } from "@hraness/coral/sqlite";
 import type { Collector } from "./extract/collect.ts";
 import { DEFAULT_RETENTION, TIERS, cutoff, expired, expiresAt, tier, type Retention, type Tier } from "./retention.ts";
 import { scrubText } from "./scrub.ts";
@@ -288,6 +288,23 @@ export interface StoreOptions {
   retention?: Partial<Retention>;
   /** The time retention measures from. Tests pin it; everything else uses the real clock. */
   now?: () => Date;
+  /**
+   * Open the store to read, changing nothing on disk: for a session that may not write it, such
+   * as an agent in a sandbox. Nothing is created, upgraded or rebuilt, and every method that
+   * writes fails.
+   */
+  readOnly?: boolean;
+}
+
+const LATEST = Math.max(...MIGRATIONS.map((m) => m.version));
+/** The oldest schema whose tables every read here can rely on. */
+const OLDEST_READABLE = 3;
+
+/** A store opened to read is at a schema older than this build can read. */
+export class StoreOutdatedError extends Error {
+  constructor(readonly found: number) {
+    super(`Sponge's store is from an older version (schema ${found}). It is upgraded the next time Sponge runs where it may write.`);
+  }
 }
 
 export interface PruneResult {
@@ -312,23 +329,52 @@ export class LinksStore {
   readonly clock: Clock;
   readonly retention: Retention;
   readonly now: () => Date;
+  /** Opened to read only (StoreOptions.readOnly). */
+  readonly readOnly: boolean;
+  /** The schema the store is at: the newest, unless it was opened to read before anyone upgraded it. */
+  readonly schema: number;
 
   constructor(path: string, readonly owner: Owner, options: StoreOptions = {}) {
     this.retention = { ...DEFAULT_RETENTION, ...options.retention };
     this.now = options.now ?? (() => new Date());
-    this.db = openStore(path, { migrations: MIGRATIONS });
-    let device = this.db.query("SELECT id, name FROM device LIMIT 1").get() as { id: string; name: string } | null;
-    if (!device) {
-      device = { id: randomBytes(8).toString("hex"), name: hostname().replace(/\.local$/, "") };
-      this.db.query("INSERT INTO device (id, name, created_at) VALUES (?, ?, ?)").run(device.id, device.name, new Date().toISOString());
+    this.readOnly = !!options.readOnly;
+    if (options.readOnly) {
+      const opened = openStoreToRead(path, { migrations: MIGRATIONS });
+      if (opened.version < OLDEST_READABLE) {
+        opened.db.close();
+        throw new StoreOutdatedError(opened.version);
+      }
+      this.db = opened.db;
+      this.schema = opened.version;
+      try {
+        this.device = (this.db.query("SELECT id, name FROM device LIMIT 1").get() as { id: string; name: string } | null) ?? { id: "", name: "" };
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+      this.clock = new Clock(this.device.id);
+      return;
     }
-    this.device = device;
-    this.clock = new Clock(device.id);
-    const latest = this.db.query("SELECT max(stamp) AS s FROM marks").get() as { s: string | null };
-    if (latest.s) this.clock.observe(latest.s);
-    if (this.metaValue("rules") !== rulesVersion(this.owner)) this.rebuildDerived();
-    if (this.db.query("SELECT 1 FROM sightings WHERE tier IS NULL LIMIT 1").get()) write(this.db, () => this.assignTiers());
-    if (this.metaValue("search_index") !== searchIndexVersion(this.db)) write(this.db, () => reindexSearch(this.db));
+    this.db = openStore(path, { migrations: MIGRATIONS });
+    this.schema = LATEST;
+    // A caller that is refused here opens the store to read instead, so the file must not stay open.
+    try {
+      let device = this.db.query("SELECT id, name FROM device LIMIT 1").get() as { id: string; name: string } | null;
+      if (!device) {
+        device = { id: randomBytes(8).toString("hex"), name: hostname().replace(/\.local$/, "") };
+        this.db.query("INSERT INTO device (id, name, created_at) VALUES (?, ?, ?)").run(device.id, device.name, new Date().toISOString());
+      }
+      this.device = device;
+      this.clock = new Clock(device.id);
+      const latest = this.db.query("SELECT max(stamp) AS s FROM marks").get() as { s: string | null };
+      if (latest.s) this.clock.observe(latest.s);
+      if (this.metaValue("rules") !== rulesVersion(this.owner)) this.rebuildDerived();
+      if (this.db.query("SELECT 1 FROM sightings WHERE tier IS NULL LIMIT 1").get()) write(this.db, () => this.assignTiers());
+      if (this.metaValue("search_index") !== searchIndexVersion(this.db)) write(this.db, () => reindexSearch(this.db));
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   close(): void {
@@ -449,6 +495,31 @@ export class LinksStore {
     return this.prune({ now });
   }
 
+  /** A count the store keeps by name, such as how many handed-in records it has taken in. */
+  counter(name: string): number {
+    return Number(this.metaValue(`count:${name}`) ?? 0) || 0;
+  }
+
+  addToCounter(name: string, by = 1): void {
+    this.db
+      .query("INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + ? AS TEXT)")
+      .run(`count:${name}`, String(by), by);
+  }
+
+  /** Keep one short line by name, such as why the last handed-in record was refused. */
+  setRemark(name: string, value: string): void {
+    this.setMeta(`remark:${name}`, value.slice(0, 200));
+  }
+
+  remark(name: string): string | null {
+    return this.metaValue(`remark:${name}`) ?? null;
+  }
+
+  /** When a transcript was last read into the store, or null when none has been. */
+  lastIndexedAt(): string | null {
+    return (this.db.query("SELECT max(indexed_at) AS at FROM files").get() as { at: string | null }).at;
+  }
+
   private metaValue(name: string): string | undefined {
     return (this.db.query("SELECT value FROM meta WHERE name = ?").get(name) as { value: string } | null)?.value;
   }
@@ -482,13 +553,16 @@ export class LinksStore {
     return row ? { ino: row.ino, offset: row.offset, state: row.state ? JSON.parse(row.state) : undefined } : null;
   }
 
-  /** Someone asked to keep an address. Returns the sighting, or null when it is not a web address. */
-  save(input: { url: string; by: Principal; note?: string; title?: string; session?: string; project?: string; source: string; at?: string }): Sighting | null {
+  /**
+   * Someone asked to keep an address. Returns the sighting, or null when it is not a web address.
+   * With `id`, saving the same thing twice adds one sighting. `secret` says a credential was
+   * already replaced in the address before it got here, which the address alone no longer shows.
+   */
+  save(input: { url: string; by: Principal; note?: string; title?: string; session?: string; project?: string; source: string; at?: string; id?: string; secret?: boolean }): Sighting | null {
     const c = canonicalize(input.url.trim());
     if (!c) return null;
-    const stamp = this.clock.tick();
     const s: Sighting = {
-      id: `save-${stamp}`,
+      id: `save-${input.id ?? this.clock.tick()}`,
       key: c.key,
       url: c.url,
       at: input.at ?? new Date().toISOString(),
@@ -500,7 +574,7 @@ export class LinksStore {
       device: this.device.id,
       label: input.title?.trim() ? scrubText(input.title.trim()).slice(0, 300) : undefined,
       note: input.note?.trim() ? scrubText(input.note.trim()).slice(0, 2000) : undefined,
-      secret: c.secret,
+      secret: c.secret || !!input.secret,
       action: c.action,
     };
     write(this.db, () => {
@@ -512,10 +586,17 @@ export class LinksStore {
 
   // ---- marks ----
 
-  mark(key: string, field: MarkField, value: unknown): Mark {
-    const stamp = this.clock.tick();
+  /**
+   * Record what someone changed about a link. `made` is for a change made earlier and applied now
+   * (records.ts): its own id, so applying it twice adds one mark, and the stamp of when it was made.
+   */
+  mark(key: string, field: MarkField, value: unknown, made?: { id: string; stamp: string }): Mark {
+    const stamp = made?.stamp ?? this.clock.tick();
+    // Move this clock past a stamp made elsewhere, so the next change made here is later than it
+    // even within the same millisecond.
+    if (made) this.clock.observe(made.stamp);
     const clean = field === "title" && typeof value === "string" ? scrubText(value.trim()).slice(0, 300) : value;
-    const m: Mark = { id: `${stamp}`, key, field, value: JSON.stringify(clean), stamp, device: this.device.id };
+    const m: Mark = { id: made?.id ?? `${stamp}`, key, field, value: JSON.stringify(clean), stamp, device: this.device.id };
     write(this.db, () => {
       this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)").run(m.id, m.key, m.field, m.value, m.stamp, m.device);
       this.recomputeState(key);
@@ -629,7 +710,7 @@ export class LinksStore {
     }));
   }
 
-  stats(): { sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number; searches: number; feedback: number } {
+  stats(): { sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number; searches: number; feedback: number; handedIn: { taken: number; refused: number; lastRefused: string | null } } {
     const one = (sql: string) => (this.db.query(sql).get() as { n: number }).n;
     const tiers = Object.fromEntries(TIERS.map((t) => [t, 0])) as Record<Tier, number>;
     for (const r of this.db.query("SELECT tier, count(*) AS n FROM sightings GROUP BY tier").all() as { tier: Tier; n: number }[]) tiers[r.tier] = r.n;
@@ -643,6 +724,8 @@ export class LinksStore {
       marks: one("SELECT count(*) AS n FROM marks"),
       searches: one("SELECT count(*) AS n FROM searches"),
       feedback: one("SELECT count(*) AS n FROM feedback"),
+      // Records sessions that could not write the store handed in (records.ts).
+      handedIn: { taken: this.counter("handed_in"), refused: this.counter("refused"), lastRefused: this.remark("refused") },
     };
   }
 

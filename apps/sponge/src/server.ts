@@ -2,6 +2,7 @@ import { json, serveLocal, type Assets, type Served } from "@hraness/coral/serve
 import { buildUi } from "./build.ts";
 import { getSearch, recordFeedback, recordSearch, type Filters, type Who } from "./feedback.ts";
 import { indexTranscripts, type IndexOptions } from "./indexer.ts";
+import { takeIn } from "./records.ts";
 import { count, list, search, snippet, terms, VIEWS, type Query, type View } from "./search.ts";
 import { MARK_FIELDS, authorName, type LinksStore, type MarkField } from "./store.ts";
 
@@ -98,6 +99,8 @@ export interface ServeLinksOptions {
   /** Read new transcript lines this often while serving. */
   indexEveryMs?: number;
   index?: IndexOptions;
+  /** The folders where sessions that may not write the store leave their records (records.ts); taken in on the same beat. */
+  drop?: string[];
 }
 
 export async function serveLinks(store: LinksStore, options: ServeLinksOptions = {}): Promise<Served & { stopIndexing(): void }> {
@@ -108,6 +111,11 @@ export async function serveLinks(store: LinksStore, options: ServeLinksOptions =
   const tick = async () => {
     if (running || stopped) return;
     running = true;
+    try {
+      if (options.drop) takeIn(store, options.drop);
+    } catch (error) {
+      console.error("take in:", error instanceof Error ? error.message : error);
+    }
     try {
       await indexTranscripts(store, { budgetMs: 4000, ...options.index });
     } catch (error) {

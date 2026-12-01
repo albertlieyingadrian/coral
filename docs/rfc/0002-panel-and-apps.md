@@ -87,6 +87,8 @@ Every write takes one of two roads, and the command picks:
 
 Reads from a sandbox open the store read-only and never create or change a file. A search made that way is recorded through the drop folder, so the trial counts it. In Codex's read-only mode nothing is writable; the command then says which approval the agent needs.
 
+A record states its format number. Two builds can be installed at once, the one inside Oh.app and one installed by hand, so a build leaves a record it does not know for a newer build to take in. A link that a sandboxed session saves in the person's name is recorded as relayed, since Sponge cannot check who asked. Credentials are replaced before a record is written and again when it is taken in, so the temporary folder never holds one.
+
 The drop folder is also the boundary. A sandboxed session can hand in a record and cannot touch the store's file. macOS clears temporary files it has not seen used for three days, so a record waits at most that long; while OH runs, it is taken in within a second.
 
 ## What the person sees
@@ -203,7 +205,7 @@ The first step ships the contract and the runtime path, with Sponge and one exam
 
 - **Three origins.** Sponge's page, posted files and local pages load from different ports, and the API checks Host, Origin and `Sec-Fetch-Site` as before. A posted file cannot call Sponge's API.
 - **Posted files run without network.** Their responses carry a policy that allows only their own files, and Markdown renders with scripts off.
-- **The drop folder is untrusted input.** Records are size-limited, checked and scrubbed on the way in. A malformed record is dropped and counted.
+- **The drop folder is untrusted input.** Records are size-limited, checked and scrubbed on the way in. A malformed record is dropped and counted, and `oh-sponge stats` shows the count with the last reason. Only real files and folders that the person owns are read, never a link or a named pipe, and at most 5,000 records wait: the newest beyond that are removed unread.
 - **An app is a program.** Its `server.ts` runs with the person's permissions, like any script an agent writes. Apps come only from the apps folder, and nothing downloads one. An app's page reaches only its own server.
 - **Notes are data** (above).
 - **Nothing leaves the Mac:** no title fetching, no telemetry, no sync.

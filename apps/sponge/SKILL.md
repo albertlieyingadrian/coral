@@ -56,6 +56,14 @@ oh-sponge add https://example.com/post --by human --note "for the migration work
 - Without `--by human` the save is yours. Save on your own only something the person should find later that you are not already sending them in a reply.
 - `oh-sponge rename URL TITLE` gives a link a better title. `oh-sponge archive URL` takes it off the reading list; `unarchive` puts it back.
 
+## In a sandbox
+
+Run these commands as usual, without asking for approval first. Where your session may not write Sponge's store:
+
+- `search`, `recent` and `show` still read it. They say so when they could not read other sessions' newest lines first.
+- `add`, `archive`, `unarchive`, `rename` and `feedback` answer `Handed in`. Sponge applies them the next time it runs outside the sandbox, so a link you just saved is not in `search` yet.
+- When a command says nothing was recorded, ask the person to let you run that one command outside the sandbox.
+
 ## What is kept
 
 Saved links, links a person sent, and links an agent sent a person are kept for good. The person's own work (PRs, CI, previews, dashboards, their own sites, local servers) is kept 14 days, even when they sent it; saving one keeps it. Everything else agents mentioned or opened is kept 30 days. `oh-sponge show URL` says how long a link stays.

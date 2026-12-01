@@ -1,0 +1,337 @@
+/**
+ * The command, run as a separate program, by a session that may read Sponge's store and not write
+ * it. Two ways to take the permission away: file modes, which work on any system, and a macOS
+ * sandbox profile, where the files' own modes still say yes and only the sandbox says no.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { withAccess, type Access } from "../src/cli.ts";
+import { LinksStore } from "../src/store.ts";
+import { OWNER, SECRETS, tempDir } from "./fixture.ts";
+
+const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+const WAL = "https://www.sqlite.org/wal.html";
+const BUN = "https://bun.sh/docs/api/sqlite";
+const DUCKDB = "https://duckdb.org/docs/stable/sql/introduction";
+
+interface World {
+  dir: string;
+  storeDir: string;
+  db: string;
+  drop: string;
+  env: Record<string, string>;
+}
+
+const dirs: string[] = [];
+function unlock(dir: string): void {
+  if (!existsSync(dir)) return;
+  chmodSync(dir, 0o700);
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = lstatSync(p);
+    if (st.isDirectory()) unlock(p);
+    else if (st.isFile()) chmodSync(p, 0o600);
+  }
+}
+afterAll(() => {
+  for (const d of dirs) {
+    unlock(d);
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+/** A made-up home, store, config and transcript folder. Nothing here is the person's. */
+function world(): World {
+  const dir = realpathSync(tempDir("sponge-sandbox-"));
+  dirs.push(dir);
+  for (const name of ["home", "transcripts", "work"]) mkdirSync(join(dir, name));
+  const storeDir = join(dir, "store");
+  const drop = join(dir, "drop");
+  return {
+    dir, storeDir, drop, db: join(storeDir, "sponge.sqlite"),
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: join(dir, "home"),
+      TMPDIR: process.env.TMPDIR ?? "/tmp",
+      OH_SPONGE_DB: join(storeDir, "sponge.sqlite"),
+      OH_SPONGE_CONFIG: join(dir, "config.json"),
+      OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts"),
+      OH_SPONGE_DROP: drop,
+    },
+  };
+}
+
+interface Ran {
+  code: number;
+  out: string;
+  err: string;
+}
+
+/** Run the command as the person at a terminal, or as a Codex session, optionally inside a macOS sandbox that may not write `deny`. */
+function run(w: World, args: string[], as: "person" | "agent" = "person", deny?: string[]): Ran {
+  const env = as === "agent" ? { ...w.env, CODEX_THREAD_ID: "thread-in-sandbox", CODEX_SANDBOX: "seatbelt" } : w.env;
+  const command = [process.execPath, CLI, ...args];
+  const profile = deny && `(version 1)(allow default)${deny.map((d) => `(deny file-write* (subpath ${JSON.stringify(d)}))`).join("")}`;
+  const r = Bun.spawnSync({ cmd: profile ? ["/usr/bin/sandbox-exec", "-p", profile, ...command] : command, env, cwd: join(w.dir, "work"), stdout: "pipe", stderr: "pipe" });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+const ok = (r: Ran): Ran => {
+  if (r.code !== 0) throw new Error(`exit ${r.code}: ${r.err || r.out}`);
+  return r;
+};
+const stats = (w: World, as: "person" | "agent" = "person", deny?: string[]) => JSON.parse(ok(run(w, ["stats"], as, deny)).out);
+
+/** Take away this user's permission to write a folder and what is in it, as file modes can. */
+function lock(dir: string): void {
+  for (const name of readdirSync(dir)) chmodSync(join(dir, name), 0o400);
+  chmodSync(dir, 0o500);
+}
+/** Size and change time of everything in the store's folder: equal before and after means nothing was written. */
+const footprint = (dir: string) => readdirSync(dir).sort().map((name) => { const st = statSync(join(dir, name)); return `${name} ${st.size} ${st.mtimeMs} ${st.ctimeMs}`; });
+
+/** A store the person made, with two saved links. */
+function seeded(): World {
+  const w = world();
+  ok(run(w, ["add", WAL, "--note", "how checkpoints work"]));
+  ok(run(w, ["add", BUN, "--title", "Bun and SQLite"]));
+  return w;
+}
+
+const asUser = process.getuid?.() === 0 ? test.skip : test;
+const onMac = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec") ? test : test.skip;
+const LONG = 60_000;
+
+describe("a session that may read the store and not write it", () => {
+  asUser("searches, reads and hands in its changes, and the store's folder is not touched", () => {
+    const w = seeded();
+    lock(w.storeDir);
+    const before = footprint(w.storeDir);
+
+    const searched = ok(run(w, ["search", "checkpoints"], "agent"));
+    expect(searched.out).toContain(WAL);
+    expect(searched.out).toContain("note: how checkpoints work");
+    const id = /Search (s[2-9a-hjkmnp-z]{6})\./.exec(searched.out)?.[1];
+    expect(id).toBeString();
+    expect(searched.err).toContain("may only read Sponge's store");
+
+    expect(ok(run(w, ["feedback", id!, "1", "--note", "exactly the page"], "agent")).out).toContain("Handed in: result 1 was what you needed.");
+    const added = ok(run(w, ["add", DUCKDB, "--note", "columnar, for the eval"], "agent"));
+    expect(added.out).toContain(`Handed in: ${DUCKDB}`);
+    expect(added.out).toContain("the next time it runs outside this sandbox");
+    expect(ok(run(w, ["archive", BUN], "agent")).out).toContain(`Handed in: archive ${BUN}`);
+    expect(ok(run(w, ["rename", WAL, "WAL,", "explained"], "agent")).out).toContain(`Handed in: rename ${WAL}`);
+
+    expect(ok(run(w, ["show", WAL], "agent")).out).toContain("how checkpoints work");
+    const recent = JSON.parse(ok(run(w, ["recent", "--json"], "agent")).out);
+    expect(recent.hits.map((h: { url: string }) => h.url).sort()).toEqual([BUN, WAL].sort());
+    expect(recent.search).toMatch(/^s/);
+    expect(ok(run(w, ["report"], "agent")).out.length).toBeGreaterThan(0);
+    expect(ok(run(w, ["export"], "agent")).out.split("\n").filter(Boolean).length).toBeGreaterThan(1);
+    const during = stats(w, "agent");
+    expect(during.access).toBe("read only");
+    expect(during.links).toBe(2);
+    expect(during.handedIn).toEqual({ taken: 0, refused: 0, lastRefused: null, waiting: 6 });
+
+    expect(footprint(w.storeDir)).toEqual(before);
+
+    // Outside the sandbox, the next command of any kind takes everything in.
+    unlock(w.storeDir);
+    const after = stats(w);
+    expect(after.access).toBe("read and write");
+    expect(after.handedIn).toEqual({ taken: 6, refused: 0, lastRefused: null, waiting: 0 });
+    expect(after).toMatchObject({ links: 3, searches: 2, feedback: 1, marks: 2 });
+    expect(readdirSync(w.drop)).toEqual([]);
+
+    const shown = JSON.parse(ok(run(w, ["show", DUCKDB, "--json"])).out);
+    expect(shown.sightings).toHaveLength(1);
+    expect(shown.sightings[0]).toMatchObject({ relation: "saved", note: "columnar, for the eval", source: "drop", session: "thread-in-sandbox", by: { kind: "agent", app: "codex" } });
+    expect(JSON.parse(ok(run(w, ["show", WAL, "--json"])).out).link.custom_title).toBe("WAL, explained");
+    expect(JSON.parse(ok(run(w, ["show", BUN, "--json"])).out).link.archived).toBe(1);
+    const report = JSON.parse(ok(run(w, ["report", "--json"])).out);
+    expect(report.agents).toMatchObject({ searches: 2, judged: 1, helped: 1, helpedFirst: 1 });
+    expect(report.finds).toBe(1);
+    // The search the agent ran is in the store under the id it was shown, so saying the same again adds nothing.
+    expect(ok(run(w, ["feedback", id!, "1", "--note", "exactly the page"], "agent")).out).toContain("Already recorded");
+    expect(stats(w).feedback).toBe(1);
+  }, LONG);
+
+  asUser("is told plainly what needs to run outside the sandbox, and nothing is handed in for it", () => {
+    const w = seeded();
+    lock(w.storeDir);
+    for (const args of [["index"], ["prune"], ["prune", "--dry-run"], ["import", join(w.dir, "nothing.jsonl")], ["serve", "--json"]]) {
+      const r = run(w, args, "agent");
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`\`oh-sponge ${args[0]}\` changes Sponge's store, and this session may only read it`);
+      expect(r.err).toContain("Run it outside the sandbox.");
+    }
+    expect(run(w, ["add", "not an address"], "agent")).toMatchObject({ code: 1, err: "Not a web address: not an address\n" });
+    expect(run(w, ["archive", "https://example.com/never-seen"], "agent")).toMatchObject({ code: 1, err: "No such link.\n" });
+    expect(run(w, ["feedback", "s234567", "1"], "agent").err).toContain("No search s234567");
+    expect(run(w, ["search"], "agent").err).toContain("search needs words");
+    expect(existsSync(w.drop) ? readdirSync(w.drop) : []).toEqual([]);
+  }, LONG);
+
+  asUser("never leaves a credential in the temporary folder", () => {
+    const w = seeded();
+    lock(w.storeDir);
+    const typed = `https://example.com/report?token=${SECRETS.query}`;
+    const added = ok(run(w, ["add", typed, "--note", `use ${SECRETS.anthropic}`, "--title", `key ${SECRETS.github}`], "agent"));
+    expect(added.err).toContain("A credential in the address was replaced before saving.");
+    ok(run(w, ["search", "checkpoints", SECRETS.anthropic], "agent"));
+    ok(run(w, ["feedback", "--note", `it printed ${SECRETS.github}`], "agent"));
+    ok(run(w, ["rename", WAL, `the ${SECRETS.anthropic} page`], "agent"));
+    const records = readdirSync(w.drop).map((id) => readFileSync(join(w.drop, id, "record.json"), "utf8"));
+    expect(records).toHaveLength(4);
+    for (const text of records) for (const secret of [SECRETS.query, SECRETS.anthropic, SECRETS.github]) expect(text).not.toContain(secret);
+    expect(added.out).not.toContain(SECRETS.query);
+
+    unlock(w.storeDir);
+    expect(stats(w).handedIn).toMatchObject({ taken: 4, refused: 0 });
+    const everything = ok(run(w, ["export"])).out;
+    for (const secret of [SECRETS.query, SECRETS.anthropic, SECRETS.github]) expect(everything).not.toContain(secret);
+    const link = JSON.parse(ok(run(w, ["show", "https://example.com/report?token=REDACTED", "--json"])).out).link;
+    expect(link.secret).toBe(1);
+  }, LONG);
+
+  asUser("saves a link before any store exists, and searching says why it cannot", () => {
+    const w = world();
+    mkdirSync(w.storeDir, { mode: 0o500 }); // a folder this session may not write, with no store in it
+    const searched = run(w, ["search", "anything"], "agent");
+    expect(searched.code).toBe(1);
+    expect(searched.err).toContain("Sponge has no store on this Mac yet, and this session may not create it");
+    expect(run(w, ["stats"], "agent").code).toBe(1);
+    expect(ok(run(w, ["add", WAL], "agent")).out).toContain(`Handed in: ${WAL}`);
+    expect(readdirSync(w.storeDir)).toEqual([]);
+
+    unlock(w.storeDir);
+    const after = stats(w); // the first run outside makes the store and takes the link in
+    expect(after.links).toBe(1);
+    expect(after.handedIn).toMatchObject({ taken: 1, waiting: 0 });
+  }, LONG);
+
+  asUser("says so when it has nowhere to hand anything in, and still answers a search", () => {
+    const w = seeded();
+    lock(w.storeDir);
+    const nowhere = join(w.dir, "locked");
+    mkdirSync(nowhere, { mode: 0o500 });
+    w.env.OH_SPONGE_DROP = join(nowhere, "drop");
+    const added = run(w, ["add", DUCKDB], "agent");
+    expect(added.code).toBe(1);
+    expect(added.err).toContain("so nothing was recorded. Ask to run this command outside the sandbox.");
+    const searched = ok(run(w, ["search", "checkpoints"], "agent"));
+    expect(searched.out).toContain(WAL);
+    expect(searched.out).not.toContain("oh-sponge feedback"); // no id to give feedback on
+    expect(searched.err).toContain("This search was not recorded");
+    expect(JSON.parse(ok(run(w, ["search", "checkpoints", "--json"], "agent")).out).search).toBeNull();
+  }, LONG);
+
+  asUser("reads a store whose log files are gone, as the last writer left it", () => {
+    const w = seeded();
+    rmSync(`${w.db}-wal`);
+    rmSync(`${w.db}-shm`);
+    lock(w.storeDir);
+    expect(ok(run(w, ["search", "checkpoints"], "agent")).out).toContain(WAL);
+    expect(readdirSync(w.storeDir)).toEqual(["sponge.sqlite"]);
+  }, LONG);
+
+  asUser("is refused politely by a store from before the schema it can read", () => {
+    const w = world();
+    mkdirSync(w.storeDir, { mode: 0o700 });
+    const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+    const old = new Database(w.db, { create: true });
+    old.exec("PRAGMA journal_mode = WAL; CREATE TABLE device (id TEXT, name TEXT, created_at TEXT); PRAGMA user_version = 2;");
+    old.close();
+    lock(w.storeDir);
+    const r = run(w, ["search", "anything"], "agent");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("from an older version (schema 2)");
+    expect(ok(run(w, ["add", WAL], "agent")).out).toContain("Handed in");
+  }, LONG);
+});
+
+describe("in a macOS sandbox, where the files' own modes still allow writing", () => {
+  onMac("reads, hands in, and leaves the store's folder untouched", () => {
+    const w = seeded();
+    const before = footprint(w.storeDir);
+    expect(statSync(w.storeDir).mode & 0o777).toBe(0o700);
+
+    const searched = ok(run(w, ["search", "checkpoints"], "agent", [w.storeDir]));
+    expect(searched.out).toContain(WAL);
+    const id = /Search (s[2-9a-hjkmnp-z]{6})\./.exec(searched.out)?.[1];
+    expect(ok(run(w, ["feedback", id!, "1"], "agent", [w.storeDir])).out).toContain("Handed in");
+    expect(ok(run(w, ["add", DUCKDB], "agent", [w.storeDir])).out).toContain(`Handed in: ${DUCKDB}`);
+    expect(stats(w, "agent", [w.storeDir])).toMatchObject({ access: "read only", handedIn: { waiting: 3 } });
+    expect(run(w, ["index"], "agent", [w.storeDir]).err).toContain("Run it outside the sandbox.");
+    expect(footprint(w.storeDir)).toEqual(before);
+
+    expect(stats(w)).toMatchObject({ links: 3, searches: 1, feedback: 1, handedIn: { taken: 3, refused: 0, waiting: 0 } });
+  }, LONG);
+
+  onMac("reads while another program is writing the store", async () => {
+    const w = seeded();
+    const store = new LinksStore(w.db, OWNER);
+    try {
+      for (let i = 0; i < 20; i++) store.save({ url: `https://example.com/written-meanwhile-${i}`, by: { kind: "human", app: "oh-sponge" }, source: "cli" });
+      // The writer is still open, with these twenty links in its log and not yet in the main file.
+      const during = stats(w, "agent", [w.storeDir]);
+      expect(during.links).toBe(22);
+      expect(during.access).toBe("read only");
+      expect(ok(run(w, ["add", DUCKDB], "agent", [w.storeDir])).out).toContain("Handed in");
+    } finally {
+      store.close();
+    }
+    expect(stats(w).links).toBe(23);
+  }, LONG);
+
+  onMac("with nowhere at all to write, reads and says what was not recorded", () => {
+    const w = seeded();
+    const everything = [w.dir];
+    const searched = ok(run(w, ["search", "checkpoints"], "agent", everything));
+    expect(searched.out).toContain(WAL);
+    expect(searched.err).toContain("This search was not recorded");
+    expect(run(w, ["add", DUCKDB], "agent", everything)).toMatchObject({ code: 1 });
+    expect(existsSync(w.drop)).toBe(false);
+  }, LONG);
+});
+
+describe("when the store looked writable and the first write is refused", () => {
+  const refusal = () => Object.assign(new Error("attempt to write a readonly database"), { code: "SQLITE_READONLY" });
+  const fake = (writable: boolean, closed: string[]): Access => ({ store: { close: () => closed.push(writable ? "writer" : "reader") } as unknown as LinksStore, writable, folders: [] });
+
+  test("the command runs once more as a reader, and both stores are closed", async () => {
+    const closed: string[] = [];
+    const opened: boolean[] = [];
+    const ran: boolean[] = [];
+    const result = await withAccess(
+      (readOnly) => (opened.push(readOnly), fake(!readOnly, closed)),
+      async (access) => {
+        ran.push(access.writable);
+        if (access.writable) throw refusal();
+        return "handed in";
+      },
+    );
+    expect(result).toBe("handed in");
+    expect(opened).toEqual([false, true]);
+    expect(ran).toEqual([true, false]);
+    expect(closed).toEqual(["writer", "reader"]);
+  });
+
+  test("any other failure is reported as it is, without a second run", async () => {
+    const closed: string[] = [];
+    let runs = 0;
+    const busy = Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+    await expect(withAccess(() => fake(true, closed), async () => { runs++; throw busy; })).rejects.toBe(busy);
+    expect(runs).toBe(1);
+    expect(closed).toEqual(["writer"]);
+  });
+
+  test("a reader that is refused is not run again", async () => {
+    const closed: string[] = [];
+    let runs = 0;
+    await expect(withAccess(() => fake(false, closed), async () => { runs++; throw refusal(); })).rejects.toThrow("readonly");
+    expect(runs).toBe(1);
+    expect(closed).toEqual(["reader"]);
+  });
+});
