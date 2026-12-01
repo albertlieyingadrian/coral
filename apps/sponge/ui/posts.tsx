@@ -2,23 +2,32 @@
 import { useEffect, useState } from "react";
 import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
 import type { PostKind } from "../src/posts.ts";
-import { highlight, hostOf, openLink, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+import { addressOf, encodePath, highlight, hostOf, openLink, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
 
 const MADE: Record<PostKind, string> = { link: "posted a link", page: "posted a page", file: "posted files", note: "wrote a note" };
 
-function Files({ post }: { post: Post }) {
+/** A post's files, each a link to it in the viewer. Opening one counts as opening the post. */
+function Files({ post, onOpen }: { post: Post; onOpen(): void }) {
   const shown = post.files.slice(0, 50);
   return (
     <ul className="files">
       {shown.map((f) => (
         <li key={f.path}>
-          <span className="path">{f.path}</span>
+          {post.filesAt ? (
+            <a className="path" href={post.filesAt + encodePath(f.path)} target="_blank" rel="noopener noreferrer" onClick={onOpen} onAuxClick={onOpen}>
+              {f.path}
+            </a>
+          ) : (
+            <span className="path">{f.path}</span>
+          )}
           <span className="size">{size(f.bytes)}</span>
           {post.entry === f.path && post.files.length > 1 && <span className="size">opens first</span>}
         </li>
       ))}
       {post.files.length > shown.length && <li className="sightings-status">and {post.files.length - shown.length} more</li>}
-      {!post.filesHere && <li className="sightings-status">The files are on another Mac.</li>}
+      {!post.filesHere && (
+        <li className="sightings-status">{post.elsewhere ? "Its files are on the Mac it was posted from." : "Its files are no longer on this Mac."}</li>
+      )}
     </ul>
   );
 }
@@ -31,14 +40,15 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
 }) {
   const where = post.url ? hostOf(post.url) : (post.place ?? "this Mac");
   const letter = post.kind === "page" ? "P" : post.kind === "file" ? "F" : undefined;
+  const to = addressOf(post);
   return (
     <li className={cx("row", selected && "is-selected", expanded && "is-expanded", post.archived && "is-archived")} onMouseDown={onSelect} aria-selected={selected}>
       <Avatar text={post.place ?? where} letter={letter ?? where} title={post.kind} />
       <div className="row-main">
         <div className="row-title">
           {dot && <span className="dot" title="New since you last looked" />}
-          {post.url ? (
-            <a href={post.url} target="_blank" rel="noopener noreferrer" title={post.url} onClick={() => onOpen(false)} onAuxClick={() => onOpen(false)}>
+          {to ? (
+            <a href={to} target="_blank" rel="noopener noreferrer" title={post.url ?? undefined} onClick={() => onOpen(false)} onAuxClick={() => onOpen(false)}>
               {highlight(post.title, terms)}
             </a>
           ) : (
@@ -60,16 +70,18 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
           {post.versions > 1 && <span>version {post.versions}</span>}
           {post.pinned && <span className="pinned">pinned</span>}
         </div>
-        {expanded && post.kind === "file" && <Files post={post} />}
+        {expanded && post.kind === "file" && <Files post={post} onOpen={() => onOpen(false)} />}
       </div>
       <div className="row-actions">
-        {post.kind === "file" ? (
-          <button type="button" className="c-button" onClick={onToggle}>
-            {expanded ? "Less" : "Files"}
-          </button>
-        ) : (
+        {to && (
           <button type="button" className="c-button" onClick={() => onOpen(true)}>
             Open
+          </button>
+        )}
+        {/* A post of one file opens on it; Files is for a folder, and for files no longer here. */}
+        {post.kind === "file" && (post.files.length > 1 || !to) && (
+          <button type="button" className="c-button" onClick={onToggle}>
+            {expanded ? "Less" : "Files"}
           </button>
         )}
         <button type="button" className="c-button" onClick={onPin}>
@@ -101,7 +113,11 @@ export function usePostActions(reload: () => void) {
   return {
     /** The person opened it: by its link, or with the Open button or o, which open it here. */
     opened(post: Post, openHere: boolean) {
-      if (openHere && post.url) openLink(post.url);
+      const to = addressOf(post);
+      if (openHere) {
+        if (!to) return shell.toast(post.elsewhere ? "Its files are on the Mac it was posted from." : "Its files are no longer on this Mac.");
+        openLink(to);
+      }
       void mark(post, "opened", true).then(reload, () => {});
     },
     archive: (post: Post) => flip(post, "archived", ["Archived", "Back in Posts"]),

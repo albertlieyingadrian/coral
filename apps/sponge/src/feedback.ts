@@ -291,6 +291,8 @@ export interface PostsReport {
   briefSessions: number;
   /** A session showed or copied a post another session made. */
   crossReads: number;
+  /** A session asked OH to show a post in a tab (`post --open`, `open`). */
+  asked: number;
   /** Posts' files on this device, against the limit. */
   fileBytes: number;
   fileLimit: number;
@@ -299,7 +301,7 @@ export interface PostsReport {
 const WEEK = 7 * 864e5;
 
 function postsReport(store: LinksStore, from: string, now: Date): PostsReport {
-  const empty: PostsReport = { made: 0, sessions: 0, notes: 0, settled: 0, opened: 0, tooNew: 0, weeks: [], briefs: 0, briefSessions: 0, crossReads: 0, fileBytes: 0, fileLimit: store.retention.filesMB * 1e6 };
+  const empty: PostsReport = { made: 0, sessions: 0, notes: 0, settled: 0, opened: 0, tooNew: 0, weeks: [], briefs: 0, briefSessions: 0, crossReads: 0, asked: 0, fileBytes: 0, fileLimit: store.retention.filesMB * 1e6 };
   if (!store.posts.available) return empty;
   const posts = store.db.query("SELECT id, thread, kind, at, session FROM posts WHERE at >= ? ORDER BY at").all(from) as { id: string; thread: string; kind: string; at: string; session: string | null }[];
   const forPerson = posts.filter((p) => p.kind !== "note");
@@ -335,6 +337,7 @@ function postsReport(store: LinksStore, from: string, now: Date): PostsReport {
       )
       .get(from) as { n: number }
   ).n;
+  const asked = (store.db.query("SELECT count(*) AS n FROM uses WHERE what = 'open' AND at >= ?").get(from) as { n: number }).n;
   return {
     ...empty,
     made: forPerson.length,
@@ -347,6 +350,7 @@ function postsReport(store: LinksStore, from: string, now: Date): PostsReport {
     briefs: briefs.length,
     briefSessions: new Set(briefs.map((b) => b.session).filter(Boolean)).size,
     crossReads,
+    asked,
     fileBytes: store.posts.stats().fileBytes,
   };
 }
@@ -542,6 +546,7 @@ export function formatReport(r: Report): string {
     out.push(
       `Briefs: ${po.briefs} in ${plural(po.briefSessions, "session")}. ${po.crossReads ? `Sessions read another session's post ${times(po.crossReads)}.` : "No session has read another session's post yet."}`,
     );
+    if (po.asked) out.push(`Sessions asked OH to show a post ${times(po.asked)}.`);
   }
   if (po.fileBytes) out.push(`Posts' files: ${mb(po.fileBytes)} of ${mb(po.fileLimit)}.`);
   if (r.misses.length) {

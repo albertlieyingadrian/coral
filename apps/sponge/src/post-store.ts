@@ -79,9 +79,12 @@ export interface PostFilter {
 export interface Use {
   id: string;
   at: string;
-  what: "brief" | "show" | "copy";
+  /** Read posts (`brief`, `show`, `copy`), or asked OH to show a post or close its tab (`open`, `close`). */
+  what: "brief" | "show" | "copy" | "open" | "close";
   by: Principal;
   session?: string;
+  /** The OH session that asked, for `open` and `close`. */
+  ohSession?: string;
   scope?: string | null;
   post?: string;
   shown?: number;
@@ -159,6 +162,10 @@ export class PostStore {
             p.open ? 1 : 0, p.by.kind, JSON.stringify(p.by), p.session ?? null, p.ohSession ?? null, this.store.device.id, source, staged ? 1 : 0,
           );
         this.recomputeThread(thread);
+        // `post --open` asks OH to show it, as `oh-sponge open` does. A copy from another device
+        // asks nothing here.
+        if (p.open && p.kind !== "note" && source !== "import")
+          this.recordUse({ id: p.id, at: p.at, what: "open", by: p.by, session: p.session, ohSession: p.ohSession, scope: p.scope, post: thread });
         return true;
       });
       return { created, thread };
@@ -303,11 +310,14 @@ export class PostStore {
     for (const { thread } of this.db.query("SELECT DISTINCT thread FROM posts").all() as { thread: string }[]) this.recomputeThread(thread);
   }
 
-  /** Record that a session read posts, for the report. Applying the same use twice adds one row. */
+  /**
+   * Record that a session read posts, or asked OH to show or close one: the report counts them, and
+   * OH reads the asks (events.ts). Applying the same use twice adds one row.
+   */
   recordUse(u: Use): void {
     this.db
-      .query("INSERT OR IGNORE INTO uses (id, at, what, by_kind, app, session, scope, post, shown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(u.id, u.at, u.what, u.by.kind, u.by.app ?? null, u.session ?? null, u.scope ?? null, u.post ?? null, u.shown ?? 0);
+      .query("INSERT OR IGNORE INTO uses (id, at, what, by_kind, app, session, scope, post, shown, oh_session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(u.id, u.at, u.what, u.by.kind, u.by.app ?? null, u.session ?? null, u.scope ?? null, u.post ?? null, u.shown ?? 0, u.ohSession ?? null);
   }
 
   // ---- retention ----
@@ -406,6 +416,16 @@ export class PostStore {
   /** The folder a post's files are in, when this device has them. */
   folderOf(p: Pick<PostRow, "id" | "files_here">): string | null {
     return p.files_here && this.filesDir ? join(this.filesDir, p.id) : null;
+  }
+
+  /** One version's files, for the file viewer: null when there is no such post or it holds no files. */
+  filesOf(id: string): { title: string; files: PostFile[]; folder: string | null } | null {
+    if (!this.available) return null;
+    const r = this.db
+      .query("SELECT p.id, p.files, p.files_here, coalesce(nullif(t.title, ''), p.title) AS title FROM posts p LEFT JOIN threads t ON t.thread = p.thread WHERE p.id = ?")
+      .get(id) as { id: string; files: string | null; files_here: number; title: string } | null;
+    if (!r?.files) return null;
+    return { title: r.title, files: JSON.parse(r.files) as PostFile[], folder: this.folderOf(r) };
   }
 
   private toView(r: PostRow & { versions: number; thread_first: string; archived: number; pinned: number; custom_title: string | null; opened_at: string | null; session_title: string | null }): PostView {

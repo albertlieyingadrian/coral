@@ -45,12 +45,14 @@ Show the person something, or tell later sessions something:
                                 Put files, a page you serve or a link in the person's Sponge
       --as NAME                 Keep one post current: posting to the name again adds a version
       --type md|html|txt|csv|json|svg   What - (standard input) holds
-      --open                    Show it at once (only when the person asked to see it)
+      --open                    Show it in a tab at once (only when the person asked to see it)
   oh-sponge note TEXT           Leave a fact for later sessions in this repository   [--global]
       --as NAME                 Keep one note current: a note to the same name takes its place
   oh-sponge posts [WORDS]       Posts, newest first   [--repo] [--notes] [--since 7d] [--all]
   oh-sponge show NAME|ID        One post: why, from where, its files' paths and other versions
   oh-sponge copy NAME|ID DIR    Copy a post's files into a new or empty folder, to start from them
+  oh-sponge open NAME|ID        Show a post in a tab beside this session (only when the person asked)
+  oh-sponge close NAME|ID       Close that tab when the person no longer needs it
   oh-sponge pin|unpin|archive|unarchive NAME|ID     oh-sponge rename NAME|ID TITLE
   oh-sponge guide               What to post, what to keep out, and how to read notes
 
@@ -63,7 +65,7 @@ Links:
   oh-sponge rename URL TITLE    Give a link a better title
 
   oh-sponge index               Read new transcript lines now   [--all] [--rebuild-derived]
-  oh-sponge serve               Start the reading-list page on 127.0.0.1   [--port N] [--json]
+  oh-sponge serve               Start Sponge's page on 127.0.0.1   [--port N] [--files-port N] [--json]
   oh-sponge prune               Drop what the retention rules no longer keep   [--dry-run]
   oh-sponge stats | export [FILE] | import FILE
 
@@ -87,8 +89,8 @@ search and recent read new transcript lines first (up to about 2 seconds); --no-
 
 In a sandbox that may not write Sponge's store, brief, search, recent, posts, show, copy, stats,
 report, export and guide still read it, and post, note, add, archive, unarchive, rename, pin,
-unpin and feedback are handed in through a temporary folder: Sponge applies them the next time it
-runs outside the sandbox. index, prune, import and serve need to run outside it.
+unpin, open, close and feedback are handed in through a temporary folder: Sponge applies them the
+next time it runs outside the sandbox. index, prune, import and serve need to run outside it.
 
 What is kept (change the days under "retention" in ~/.config/oh/sponge.json):
   for good   anything saved, what you sent, and what agents sent you; posts' titles and reasons
@@ -323,6 +325,9 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     case "pin":
     case "unpin":
       return posts.markPost(ctx, command, ref, rest.slice(1));
+    case "open":
+    case "close":
+      return posts.tab(ctx, command, ref);
     case "guide":
       console.log(skill.replace(/^---\n[\s\S]*?\n---\n+/, ""));
       return 0;
@@ -568,6 +573,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       const config = loadConfig();
       const served = await serveLinks(store, {
         port: option("port") ? Number(option("port")) : undefined,
+        filesPort: option("files-port") ? Number(option("files-port")) : undefined,
         assets: options.assets,
         live: {
           sinceMs: () => Date.now() - config.backfillDays * 864e5,
@@ -577,13 +583,14 @@ async function run(access: Access, command: string, rest: string[], values: Valu
         },
       });
       if (flag("json")) {
-        // One JSON object per line. The first gives the address; the rest are events, for OH.
+        // One JSON object per line, for OH. The first gives the page's address and where posted
+        // files load; the rest are events: what waits for the person, and asks to open or close a tab.
         const line = (value: object) => console.log(JSON.stringify(value));
-        line({ url: served.url, port: served.port });
+        line({ url: served.url, port: served.port, files: served.files.origin });
         line({ event: "attention", ...served.events.attention() });
         served.events.onAttention((attention) => line({ event: "attention", ...attention }));
-        served.events.onOpen((request) => line({ event: "open", ...request }));
-      } else console.log(`Sponge is at ${served.url}\nStop with Control-C.`);
+        served.events.onTab(({ what, ...request }) => line({ event: what, ...request }));
+      } else console.log(`Sponge is at ${served.url}\nPosted files open from ${served.files.origin}.\nStop with Control-C.`);
       await new Promise<void>((resolve) => {
         const stop = () => void served.close().then(resolve, resolve);
         process.once("SIGINT", stop);
@@ -606,7 +613,7 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
     options: {
       by: { type: "string" }, view: { type: "string" }, kind: { type: "string" }, site: { type: "string" }, since: { type: "string" },
       limit: { type: "string" }, json: { type: "boolean" }, "no-index": { type: "boolean" }, note: { type: "string" }, title: { type: "string" },
-      port: { type: "string" }, all: { type: "boolean" }, "rebuild-derived": { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" }, quiet: { type: "boolean", short: "q" },
+      port: { type: "string" }, "files-port": { type: "string" }, all: { type: "boolean" }, "rebuild-derived": { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" }, quiet: { type: "boolean", short: "q" },
       found: { type: "string" }, noise: { type: "string" }, version: { type: "boolean" },
       why: { type: "string" }, as: { type: "string" }, open: { type: "boolean" }, type: { type: "string" }, global: { type: "boolean" },
       repo: { type: "boolean" }, notes: { type: "boolean" },

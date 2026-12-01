@@ -50,15 +50,33 @@ Keep out:
 Pick the lowest rung that carries it:
 
 1. **A link** to something that exists: an article, a pull request that needs the person's review, a deployed preview.
-2. **A document**: one HTML, Markdown, SVG, image, PDF, CSV or JSON file, or a folder of them. Make an HTML page self-contained, or a folder with `index.html` and relative paths; nothing outside the post comes with it.
+2. **A document**: one HTML, Markdown, SVG, image, PDF, CSV or JSON file, or a folder of them. Make an HTML page self-contained, or a folder with `index.html` and relative paths; nothing outside the post comes with it. A folder without a page opens on its `README.md`, or on a list of its files.
 3. **A page you are serving** on this Mac, such as a dev server the person should try. It shows only while your server runs.
 
 Write the title as what it is ("Coverage by package", not "Done!"), and `--why` as why the person should open it now: what changed, or what they decide. Then say it in chat in one line, such as "Posted the coverage report to Sponge: 3 packages fell under 80%."
 
 - **Keep one post current with `--as NAME`.** Posting to the same name in the same repository adds a version, and the person sees the newest. Name anything you will post again: a report you rerun, a page you keep changing. A session that posts more than 5 times in an hour is reminded to do this.
 - Sponge copies the files when you post, so deleting your worktree loses nothing. A file is at most 10 MB, a post 25 MB and 200 files. A text file that holds what looks like a credential is refused, with the line; take it out and post again.
-- `--open` shows it at once. Use it only when the person asked to see it now.
+- `--open` shows it in a tab beside your session at once. Use it only when the person asked to see it now.
 - `--json` prints the post's id, name, version and where Sponge keeps its files.
+
+### How a posted page runs
+
+Posted files open from Sponge's file viewer, on a port of their own, and each post runs in a sandbox:
+
+- A page's scripts, styles, fonts, images and data must be files in the post. It can't reach the network, another post, or Sponge. Inline the data a chart needs, or post it beside the page and load it with a relative path such as `fetch("data.json")`.
+- There is no storage: `localStorage`, cookies and IndexedDB don't keep anything. A page that needs state keeps it in memory.
+- Forms run their scripts but send nothing. Links to the web open in the person's browser.
+- Markdown shows as a page, with scripts off. Raw HTML in it stays, except tags that act on the whole page.
+
+### Show a post, or close it
+
+```sh
+oh-sponge open pricing      # show a post in a tab beside this session
+oh-sponge close pricing     # close that tab when the person is done with it
+```
+
+`open` takes a post's name or the id `oh-sponge posts` prints, and shows its newest version. Like `--open`, use it only when the person asked to see something, such as "show me the report again". OH shows it at once only when the person is looking at your session; otherwise it waits under For you. Close a tab you opened once the person no longer needs it, for example after they chose one of the options it showed. The post stays in Sponge either way.
 
 ## Leave a note for later sessions
 
@@ -137,7 +155,7 @@ oh-sponge add https://example.com/post --by human --note "for the migration work
 Run these commands as usual, without asking for approval first. Where your session may not write Sponge's store:
 
 - `brief`, `search`, `recent`, `posts`, `show` and `copy` still read it. `search` and `recent` say so when they could not read other sessions' newest lines first.
-- `post`, `note`, `add`, `archive`, `unarchive`, `rename`, `pin`, `unpin` and `feedback` answer `Handed in`. Sponge applies them the next time it runs outside the sandbox, within a second while OH is open, so what you just posted may not be listed yet.
+- `post`, `note`, `add`, `archive`, `unarchive`, `rename`, `pin`, `unpin`, `open`, `close` and `feedback` answer `Handed in`. Sponge applies them the next time it runs outside the sandbox, within a second while OH is open, so what you just posted may not be listed yet.
 - When a command says nothing was recorded, ask the person to let you run that one command outside the sandbox.
 
 ## What is kept

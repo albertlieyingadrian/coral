@@ -105,7 +105,18 @@ export interface UseRecord extends Envelope {
   shown?: number;
 }
 
-export type SpongeRecord = SaveRecord | MarkRecord | SearchedRecord | FeedbackRecord | PostRecord | PostMarkRecord | UseRecord;
+/**
+ * `oh-sponge open` and `close`: a session asks OH to show a post, or to close its tab. OH reads the
+ * ask from `oh-sponge serve --json` (events.ts) and decides whether to act on it.
+ */
+export interface TabRecord extends Envelope {
+  kind: "open" | "close";
+  thread: string;
+  /** The OH session that asked. */
+  ohSession?: string;
+}
+
+export type SpongeRecord = SaveRecord | MarkRecord | SearchedRecord | FeedbackRecord | PostRecord | PostMarkRecord | UseRecord | TabRecord;
 
 /** The fields every record starts with, for a command running now. */
 export function newEnvelope(by: Principal, session: string | undefined, project: string | undefined, now: Date = new Date()): Envelope {
@@ -291,6 +302,12 @@ export function parseRecord(value: unknown, now: Date = new Date()): SpongeRecor
       const shown = v.shown === undefined ? undefined : Number.isSafeInteger(v.shown) && (v.shown as number) >= 0 && (v.shown as number) <= 1000 ? (v.shown as number) : bad("bad count");
       return { ...envelope, kind: "use", what: v.what, scope: v.scope === undefined ? undefined : scopeOf(v.scope), post, shown };
     }
+    case "open":
+    case "close": {
+      const thread = text(v.thread, "post id", 16);
+      if (!THREAD_ID.test(thread)) return bad("bad post id");
+      return { ...envelope, kind: v.kind, thread, ohSession: optionalText(v.ohSession, "OH session", 200) };
+    }
     default:
       // A kind this build has not heard of was added later.
       if (typeof v.kind === "string" && /^[a-z][a-z-]{0,39}$/.test(v.kind)) throw new NewerRecordError();
@@ -311,7 +328,8 @@ export type Applied =
   | { kind: "feedback"; result: ReturnType<typeof recordFeedback> }
   | { kind: "post"; created: boolean; thread: string }
   | { kind: "post-mark"; recorded: boolean }
-  | { kind: "use" };
+  | { kind: "use" }
+  | { kind: "open" | "close" };
 
 /**
  * Apply one checked record. `handedIn` is for a record that came through the drop folder: it was
@@ -355,6 +373,14 @@ export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false
       store.posts.recordUse({ id: r.id, at: r.at, what: r.what, by: r.by, session: r.session, scope: r.scope, post: r.post, shown: r.shown });
       return { kind: "use" };
     }
+    case "open":
+    case "close": {
+      const view = store.posts.view(r.thread);
+      if (!view) return bad("no such post");
+      if (view.kind === "note") return bad("a note is not opened");
+      store.posts.recordUse({ id: r.id, at: r.at, what: r.kind, by: r.by, session: r.session, ohSession: r.ohSession, scope: view.scope, post: r.thread });
+      return { kind: r.kind };
+    }
     case "search": {
       try {
         return { kind: "search", id: recordSearch(store, { by: who(r), command: r.command, query: r.query, filters: r.filters, results: r.results, at: r.at, id: r.search }) };
@@ -388,7 +414,7 @@ export interface TakenIn {
 const MAX_WAITING = 5000;
 
 /** Searches before the feedback that names them; then in the order they were made. */
-const ORDER: Record<SpongeRecord["kind"], number> = { search: 0, save: 1, post: 1, mark: 2, "post-mark": 2, feedback: 3, use: 3 };
+const ORDER: Record<SpongeRecord["kind"], number> = { search: 0, save: 1, post: 1, mark: 2, "post-mark": 2, feedback: 3, use: 3, open: 3, close: 3 };
 
 /**
  * Take in what sandboxed sessions handed in. Cheap when nothing waits: it lists a folder or two.

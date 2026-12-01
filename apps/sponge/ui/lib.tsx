@@ -5,7 +5,22 @@ import type { PostView } from "../src/posts.ts";
 export type Tab = "foryou" | "posts" | "notes" | "links";
 
 /** A post as the page's calls return it: with its author's name, and in For you whether it is new. */
-export type Post = PostView & { who: string; new?: boolean };
+export type Post = PostView & {
+  who: string;
+  new?: boolean;
+  /** Where a file post opens, from Sponge's file viewer; null when its files are not here. */
+  view: string | null;
+  /** Where its files are, for a link to each one. */
+  filesAt: string | null;
+  /** Posted on another Mac, so its files are there. */
+  elsewhere: boolean;
+};
+
+/** Where a post opens: its address, or its files in the viewer. */
+export const addressOf = (post: Post): string | null => post.url ?? post.view;
+
+/** A file's path in an address. */
+export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
   const response = await fetch(path, {

@@ -1,6 +1,7 @@
 /**
- * The commands for posts and notes: post, note, brief, posts, show, copy, and the marks a person
- * or agent puts on a post (archive, unarchive, rename, pin, unpin).
+ * The commands for posts and notes: post, note, brief, posts, show, copy, the marks a person or
+ * agent puts on a post (archive, unarchive, rename, pin, unpin), and asking OH to show a post or
+ * close its tab (open, close).
  *
  * Agents are the main readers of this output, and it reaches them as tool output. Notes come from
  * other sessions, so `brief` prints them as quoted leads with their author and age, never as
@@ -472,6 +473,25 @@ export function copy(ctx: PostContext, ref: string | undefined, dest: string | u
 }
 
 // ---- marks ----
+
+/**
+ * Ask OH to show a post in a tab beside the session, or to close that tab. OH reads the ask from
+ * Sponge and shows it at once only for the session the person is looking at (RFC 0002, "Who may
+ * open the panel"); the post stays in For you either way.
+ */
+export function tab(ctx: PostContext, what: "open" | "close", ref: string | undefined): number {
+  const { view } = find(ctx, ref);
+  if (view.kind === "note") throw new PostError(`“${view.title}” is a note: sessions read it in their brief, and the person in Sponge's Notes.`);
+  if (what === "open" && view.kind === "file" && !view.filesHere) throw new PostError(`The files of “${view.title}” are no longer on this Mac. Post them again to show them.`);
+  const e = ctx.envelope();
+  const applied = ctx.commit({ ...e, kind: what, thread: view.thread, ohSession: ctx.env.OH_SESSION_ID });
+  if (ctx.flag("json")) ctx.print(JSON.stringify({ [what === "open" ? "opened" : "closed"]: view.title, handedIn: !applied, thread: view.thread }));
+  else if (!applied) ctx.print(`Handed in: ${what} “${view.title}”.\n${HANDED_IN}`);
+  else if (what === "open") ctx.print(`Asked OH to show “${view.title}”. If the person is looking at another session, it waits for them in Sponge, under For you.`);
+  else ctx.print(`Asked OH to close “${view.title}”. It stays in Sponge.`);
+  if (!ctx.env.OH_SESSION_ID && what === "open") ctx.warn("This session does not run in OH, so nothing opens on its own. The person finds it in Sponge.");
+  return 0;
+}
 
 export function markPost(ctx: PostContext, command: "archive" | "unarchive" | "rename" | "pin" | "unpin", ref: string | undefined, rest: string[]): number {
   const { view } = find(ctx, ref);

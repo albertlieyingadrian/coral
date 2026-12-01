@@ -295,10 +295,11 @@ describe("posts and notes from a session that may only read the store", () => {
     expect(brief.out).toContain("Coverage by package");
     expect(brief.out.trimEnd().split("\n").length).toBeLessThanOrEqual(40);
     expect(ok(run(w, ["pin", "coverage"], "agent")).out).toStartWith("Handed in: pin “Coverage by package”.");
+    expect(ok(run(w, ["open", "coverage"], "agent")).out).toStartWith("Handed in: open “Coverage by package”.");
     unlock(w.storeDir);
     expect(JSON.parse(ok(run(w, ["show", "coverage", "--json"])).out).pinned).toBe(true);
     // The brief and the show from the sandbox count as reads of another session's post.
-    expect(JSON.parse(ok(run(w, ["report", "--json"])).out).posts).toMatchObject({ made: 1, notes: 1, briefs: 1 });
+    expect(JSON.parse(ok(run(w, ["report", "--json"])).out).posts).toMatchObject({ made: 1, notes: 1, briefs: 1, asked: 1 });
   }, LONG);
 
   asUser("refuses a file that holds a credential before anything is handed in", () => {

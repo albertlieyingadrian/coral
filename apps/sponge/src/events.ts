@@ -4,14 +4,14 @@
  * - The page keeps a stream open (`/api/events`) and reads again when links or posts changed,
  *   instead of asking every 30 seconds.
  * - OH reads `oh-sponge serve --json`: a line when the posts waiting for the person change, and
- *   a line when an agent asks for a post to be shown.
+ *   a line when a session asks for a post to be shown or its tab closed.
  *
  * `check()` runs after anything that may have changed the store: each indexing round, which also
  * notices other programs' writes, and each change made through the page. When nothing changed it
  * costs two small queries.
  */
 import { unseenPosts } from "./foryou.ts";
-import type { PostKind } from "./posts.ts";
+import type { PostKind, PostView } from "./posts.ts";
 import type { LinksStore } from "./store.ts";
 
 export interface Change {
@@ -34,21 +34,36 @@ export interface Attention {
   bySession: Record<string, number>;
 }
 
-/** An agent asked for a post to be shown as it posted it (`oh-sponge post --open`). */
-export interface OpenRequest {
+/**
+ * A session asked OH to show a post (`oh-sponge post --open`, `oh-sponge open`) or to close its
+ * tab (`oh-sponge close`). OH decides whether to act: RFC 0002 shows it at once only for the session
+ * the person is looking at, or when the panel is already open.
+ */
+export interface TabRequest {
+  what: "open" | "close";
   thread: string;
+  /** The version to show: the newest. */
   post: string;
   kind: PostKind;
   title: string;
-  /** The address, for a link. */
+  /**
+   * What the tab loads: the address of a link or a page, or where the file viewer serves a post's
+   * files. Null when the files are no longer on this Mac.
+   */
   url: string | null;
+  /** The OH session that asked. */
   ohSession: string | null;
   session: string | null;
   at: string;
 }
 
-/** A request to show a post counts only this soon after it was posted, so a late one never pops up. */
-const OPEN_WITHIN_MS = 120_000;
+/** A request counts only this soon after it was made, so a late one never pops up. */
+const REQUEST_WITHIN_MS = 120_000;
+
+export interface EventsOptions {
+  /** Where the file viewer serves a post's files (viewer.ts). */
+  filesAddress?(post: PostView): string | null;
+}
 
 interface Counters {
   /** Rows this connection changed. */
@@ -61,6 +76,7 @@ interface Signature {
   sightings: number;
   posts: number;
   marks: number;
+  uses: number;
   pruned: string;
   seen: string;
 }
@@ -71,16 +87,19 @@ export class StoreEvents {
   private counters: Counters;
   private signature: Signature;
   private current: Attention;
-  /** Posts after this row were not looked at for requests to show them. */
-  private openedThrough: number;
+  /** Uses after this row were not looked at for requests. */
+  private requestedThrough: number;
   private readonly changeListeners = new Set<Listener<Change>>();
   private readonly attentionListeners = new Set<Listener<Attention>>();
-  private readonly openListeners = new Set<Listener<OpenRequest>>();
+  private readonly tabListeners = new Set<Listener<TabRequest>>();
 
-  constructor(private readonly store: LinksStore) {
+  constructor(
+    private readonly store: LinksStore,
+    private readonly options: EventsOptions = {},
+  ) {
     this.counters = this.readCounters();
     this.signature = this.readSignature();
-    this.openedThrough = this.signature.posts;
+    this.requestedThrough = this.signature.uses;
     this.current = this.readAttention();
   }
 
@@ -99,9 +118,10 @@ export class StoreEvents {
     return () => this.attentionListeners.delete(listener);
   }
 
-  onOpen(listener: Listener<OpenRequest>): () => void {
-    this.openListeners.add(listener);
-    return () => this.openListeners.delete(listener);
+  /** Requests to show a post or close its tab. */
+  onTab(listener: Listener<TabRequest>): () => void {
+    this.tabListeners.add(listener);
+    return () => this.tabListeners.delete(listener);
   }
 
   /** Look for changes since the last look, and tell the listeners. */
@@ -114,11 +134,13 @@ export class StoreEvents {
     const now = (this.signature = this.readSignature());
     let links = now.sightings !== before.sightings || now.marks !== before.marks || now.pruned !== before.pruned;
     let posts = now.posts !== before.posts || now.marks !== before.marks || now.pruned !== before.pruned || now.seen !== before.seen;
+    // A session read posts or asked for a tab: no list changes.
+    const used = now.uses !== before.uses;
+    if (used) this.requests(now.uses);
     // Another program changed what none of these show, such as removing rows: read both again.
     // This program's own changes of that kind (reading positions, session names) show next time.
-    if (others && !links && !posts) links = posts = true;
+    if (others && !links && !posts && !used) links = posts = true;
     if (posts) {
-      this.requests(now.posts);
       const attention = this.readAttention();
       const changed = JSON.stringify(attention) !== JSON.stringify(this.current);
       this.current = attention;
@@ -128,18 +150,21 @@ export class StoreEvents {
   }
 
   private requests(lastRow: number): void {
-    // The newest posts were removed, so their row numbers may be used again.
-    if (lastRow < this.openedThrough) this.openedThrough = lastRow;
-    if (lastRow === this.openedThrough) return;
+    // The newest uses were removed, so their row numbers may be used again.
+    if (lastRow < this.requestedThrough) this.requestedThrough = lastRow;
+    if (lastRow === this.requestedThrough) return;
     const rows = this.store.db
-      .query("SELECT rowid AS row, id, thread, kind, title, url, oh_session, session, at FROM posts WHERE rowid > ? AND open = 1 ORDER BY rowid")
-      .all(this.openedThrough) as { row: number; id: string; thread: string; kind: PostKind; title: string; url: string | null; oh_session: string | null; session: string | null; at: string }[];
-    this.openedThrough = lastRow;
+      .query("SELECT what, post, oh_session, session, at FROM uses WHERE rowid > ? AND what IN ('open', 'close') ORDER BY rowid")
+      .all(this.requestedThrough) as { what: "open" | "close"; post: string | null; oh_session: string | null; session: string | null; at: string }[];
+    this.requestedThrough = lastRow;
     const now = this.store.now().getTime();
     for (const r of rows) {
-      if (now - Date.parse(r.at) > OPEN_WITHIN_MS) continue;
-      const request: OpenRequest = { thread: r.thread, post: r.id, kind: r.kind, title: r.title, url: r.kind === "link" ? r.url : null, ohSession: r.oh_session, session: r.session, at: r.at };
-      for (const listener of this.openListeners) safely(listener, request);
+      if (now - Date.parse(r.at) > REQUEST_WITHIN_MS) continue;
+      const view = r.post ? this.store.posts.view(r.post) : null;
+      if (!view || view.kind === "note") continue;
+      const url = view.kind === "file" ? (this.options.filesAddress?.(view) ?? null) : view.url;
+      const request: TabRequest = { what: r.what, thread: view.thread, post: view.id, kind: view.kind, title: view.title, url, ohSession: r.oh_session, session: r.session, at: r.at };
+      for (const listener of this.tabListeners) safely(listener, request);
     }
   }
 
@@ -153,10 +178,11 @@ export class StoreEvents {
     const row = this.store.db
       .query(
         `SELECT (SELECT max(rowid) FROM sightings) AS sightings, (SELECT max(rowid) FROM posts) AS posts, (SELECT max(rowid) FROM marks) AS marks,
-                (SELECT value FROM meta WHERE name = 'pruned_at') AS pruned, (SELECT value FROM meta WHERE name = 'foryou_seen') AS seen`,
+                (SELECT max(rowid) FROM uses) AS uses, (SELECT value FROM meta WHERE name = 'pruned_at') AS pruned,
+                (SELECT value FROM meta WHERE name = 'foryou_seen') AS seen`,
       )
-      .get() as { sightings: number | null; posts: number | null; marks: number | null; pruned: string | null; seen: string | null };
-    return { sightings: row.sightings ?? 0, posts: row.posts ?? 0, marks: row.marks ?? 0, pruned: row.pruned ?? "", seen: row.seen ?? "" };
+      .get() as { sightings: number | null; posts: number | null; marks: number | null; uses: number | null; pruned: string | null; seen: string | null };
+    return { sightings: row.sightings ?? 0, posts: row.posts ?? 0, marks: row.marks ?? 0, uses: row.uses ?? 0, pruned: row.pruned ?? "", seen: row.seen ?? "" };
   }
 
   private readAttention(): Attention {

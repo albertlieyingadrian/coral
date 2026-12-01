@@ -248,6 +248,14 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    up(db) {
+      // Sessions ask OH to show a post or close its tab (`open`, `close`, `post --open`), and OH
+      // shows it only for the session the person is looking at, so a use says which OH session asked.
+      db.exec("ALTER TABLE uses ADD COLUMN oh_session TEXT");
+    },
+  },
 ];
 
 /**
@@ -965,7 +973,7 @@ export class LinksStore {
 const SEARCH_COLUMNS = ["id", "at", "by_kind", "app", "session", "command", "query", "filters", "results"];
 const FEEDBACK_COLUMNS = ["id", "at", "search", "verdict", "keys", "noise", "found", "found_key", "found_seen", "found_rank", "note", "by_kind", "app", "session"];
 const POST_COLUMNS = ["id", "thread", "kind", "at", "title", "why", "url", "body", "name", "scope", "place", "folder", "files", "entry", "bytes", "session", "oh_session", "device"];
-const USE_COLUMNS = ["id", "at", "what", "by_kind", "app", "session", "scope", "post", "shown"];
+const USE_COLUMNS = ["id", "at", "what", "by_kind", "app", "session", "scope", "post", "shown", "oh_session"];
 
 /**
  * Links in the reading list: anything saved, and what people and agents sent that is not work

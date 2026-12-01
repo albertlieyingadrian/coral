@@ -4,6 +4,7 @@
  * repository, address and file here is made up.
  */
 import { afterAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -576,6 +577,55 @@ describe("export and import", () => {
     expect(to.posts.stats()).toMatchObject({ posts: 3, threads: 2, notes: 1, withFiles: 0, uses: 1 });
     expect(to.importLines(lines)).toEqual({ sightings: 0, marks: 0, posts: 0 });
     expect(to.posts.stats()).toMatchObject({ posts: 3, uses: 1 });
+  });
+
+  test("an ask to show a post travels with the OH session that made it; a copied post asks nothing", () => {
+    const from = storeIn();
+    const { thread } = put(from, { name: "coverage", open: true, ohSession: "oh-4" });
+    from.posts.recordUse({ id: newId(), at: at(HOUR), what: "close", by: CLAUDE, session: "session-a", ohSession: "oh-4", post: thread });
+    const to = storeIn();
+    to.importLines([...from.exportLines()]);
+    const asks = (store: LinksStore) => store.db.query("SELECT what, oh_session FROM uses ORDER BY at").all();
+    expect(asks(to)).toEqual(asks(from));
+    expect(asks(to)).toEqual([
+      { what: "open", oh_session: "oh-4" },
+      { what: "close", oh_session: "oh-4" },
+    ]);
+    // An export from before asks had an OH session still imports.
+    const older = [...from.exportLines()].map((line) => line.replace(/,"oh_session":"oh-4"/g, ""));
+    const third = storeIn();
+    third.importLines(older);
+    expect(asks(third)).toEqual([
+      { what: "open", oh_session: null },
+      { what: "close", oh_session: null },
+    ]);
+  });
+});
+
+describe("a store from the build before", () => {
+  test("upgrades without losing a read, and says which OH session asks from then on", () => {
+    const dir = scratch();
+    const first = storeIn(dir);
+    const { thread } = put(first, { name: "coverage" });
+    first.posts.recordUse({ id: newId(), at: at(HOUR), what: "brief", by: CLAUDE, session: "session-a", scope: SCOPE, shown: 4 });
+    first.close();
+    // The schema before asks had an OH session.
+    const raw = new Database(join(dir, "store", "sponge.sqlite"));
+    raw.exec("ALTER TABLE uses DROP COLUMN oh_session; PRAGMA user_version = 4;");
+    raw.close();
+
+    // Opened to read in a sandbox, it is read as it is.
+    const reader = new LinksStore(join(dir, "store", "sponge.sqlite"), OWNER, { now: () => NOW, readOnly: true });
+    expect(reader.schema).toBe(4);
+    expect(reader.posts.view(thread)?.title).toBe("Coverage by package");
+    expect(report(reader, { since: at(-DAY), now: later(1) }).posts).toMatchObject({ briefs: 1, asked: 0 });
+    reader.close();
+
+    const upgraded = storeIn(dir);
+    expect(upgraded.db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    expect(upgraded.db.query("SELECT what, shown, oh_session FROM uses").all()).toEqual([{ what: "brief", shown: 4, oh_session: null }]);
+    upgraded.posts.recordUse({ id: newId(), at: at(2 * HOUR), what: "open", by: CLAUDE, session: "session-a", ohSession: "oh-5", post: thread });
+    expect(upgraded.db.query("SELECT oh_session FROM uses WHERE what = 'open'").get()).toEqual({ oh_session: "oh-5" });
   });
 });
 

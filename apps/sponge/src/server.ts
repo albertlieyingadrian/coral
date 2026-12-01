@@ -9,6 +9,7 @@ import { newEnvelope } from "./records.ts";
 import { count, list, search, snippet, terms, VIEWS, type Query, type View } from "./search.ts";
 import { MARK_FIELDS, authorName, type LinksStore, type MarkField } from "./store.ts";
 import type { Principal } from "./types.ts";
+import { serveViewer, type Viewer } from "./viewer.ts";
 
 function filtersOf(value: unknown): Filters {
   const f = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -112,9 +113,12 @@ function changeStream(events: StoreEvents, request: Request, context?: CallConte
   return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
 }
 
-/** The page's calls. With `events`, it also serves the stream of changes and reports its own writes. */
-export function linksApi(store: LinksStore, events?: StoreEvents) {
-  const handle = linksCalls(store);
+/**
+ * The page's calls. With `events`, it also serves the stream of changes and reports its own writes;
+ * with `viewer`, posts say where their files open.
+ */
+export function linksApi(store: LinksStore, events?: StoreEvents, viewer?: Viewer) {
+  const handle = linksCalls(store, viewer);
   return async (request: Request, path: string, url: URL, context?: CallContext): Promise<Response | null> => {
     if (events && request.method === "GET" && path === "/api/events") return changeStream(events, request, context);
     try {
@@ -125,14 +129,26 @@ export function linksApi(store: LinksStore, events?: StoreEvents) {
   };
 }
 
-/** A post as the page shows it: with its author's name. */
-const shown = <T extends PostView>(p: T) => ({ ...p, who: authorName(p.by) });
+/**
+ * A post as the page shows it: with its author's name and, for files, where the viewer opens it
+ * (`view`) and where each file is (`filesAt` and the file's path).
+ */
+function shower(store: LinksStore, viewer?: Viewer) {
+  return <T extends PostView>(p: T) => ({
+    ...p,
+    who: authorName(p.by),
+    view: p.kind === "file" ? (viewer?.address(p) ?? null) : null,
+    filesAt: p.kind === "file" && p.filesHere && viewer ? viewer.root(p.id) : null,
+    elsewhere: p.device !== store.device.id,
+  });
+}
 
 /** Search words for posts and notes: what the person typed, split at spaces. */
 const wordsOf = (url: URL) => (url.searchParams.get("q") ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 8);
 
 /** For you, posts and notes. */
-function postCalls(store: LinksStore) {
+function postCalls(store: LinksStore, viewer?: Viewer) {
+  const shown = shower(store, viewer);
   return async (request: Request, path: string, url: URL): Promise<Response | null> => {
     if (request.method === "GET" && path === "/api/foryou") {
       const f = forYou(store, { now: store.now(), ohSession: url.searchParams.get("session") || null });
@@ -191,8 +207,8 @@ function postCalls(store: LinksStore) {
   };
 }
 
-function linksCalls(store: LinksStore) {
-  const posts = postCalls(store);
+function linksCalls(store: LinksStore, viewer?: Viewer) {
+  const posts = postCalls(store, viewer);
   return async (request: Request, path: string, url: URL): Promise<Response | null> => {
     const answered = await posts(request, path, url);
     if (answered) return answered;
@@ -248,6 +264,8 @@ function linksCalls(store: LinksStore) {
 
 export interface ServeLinksOptions {
   port?: number;
+  /** The file viewer's port; any free one by default. */
+  filesPort?: number;
   /** The built page, when the program carries it (a compiled oh-sponge); otherwise it is built now. */
   assets?: Assets;
   /** How to keep the store current while serving (live.ts); false to serve the store as it is. */
@@ -257,6 +275,8 @@ export interface ServeLinksOptions {
 export interface ServedLinks extends Served {
   /** What changed in the store, as it happens. */
   events: StoreEvents;
+  /** Where posted files open, on a port of their own (viewer.ts). */
+  files: Viewer;
   live: Live | null;
   /** Stop serving and watching, and wait for a round in progress, so the store can be closed. */
   close(): Promise<void>;
@@ -264,8 +284,15 @@ export interface ServedLinks extends Served {
 
 export async function serveLinks(store: LinksStore, options: ServeLinksOptions = {}): Promise<ServedLinks> {
   const assets = options.assets ?? (await buildUi());
-  const events = new StoreEvents(store);
-  const served = serveLocal({ api: linksApi(store, events), assets }, { port: options.port });
+  const files = serveViewer((id) => store.posts.filesOf(id), { port: options.filesPort });
+  const events = new StoreEvents(store, { filesAddress: (p) => files.address(p) });
+  let served: Served;
+  try {
+    served = serveLocal({ api: linksApi(store, events, files), assets }, { port: options.port });
+  } catch (error) {
+    files.stop();
+    throw error;
+  }
   const given = options.live === false ? null : (options.live ?? {});
   const live = given
     ? new Live(store, {
@@ -279,13 +306,16 @@ export async function serveLinks(store: LinksStore, options: ServeLinksOptions =
   return {
     ...served,
     events,
+    files,
     live,
     stop() {
       served.stop();
+      files.stop();
       void live?.stop();
     },
     async close() {
       served.stop();
+      files.stop();
       await live?.stop();
     },
   };

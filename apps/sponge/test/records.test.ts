@@ -486,3 +486,50 @@ describe("a post handed in", () => {
     expect(authorName({ kind: "human", via: "relay", app: "oh-sponge" })).toBe("You (via agent)");
   });
 });
+
+describe("an ask to show a post or close its tab", () => {
+  const SCOPE = "github.com/acme/widgets";
+  const link = (store: LinksStore, kind: "link" | "note" = "link") => {
+    const e = envelope();
+    const post = kind === "link" ? { kind, title: "Coverage", url: "https://example.org/coverage", scope: SCOPE } : { kind, title: "Merge first", body: "Merge the copy first.", scope: SCOPE };
+    applyRecord(store, { ...e, kind: "post", post } as SpongeRecord, false);
+    return e.id;
+  };
+  const asks = (store: LinksStore) => store.db.query("SELECT what, post, session, oh_session FROM uses WHERE what IN ('open', 'close') ORDER BY rowid").all();
+
+  test("handed in, is recorded once with the OH session that asked", () => {
+    const { store, folder, folders } = fresh();
+    const thread = link(store);
+    // Taken in by when each was made: the close a minute after the open.
+    const open = { ...envelope(new Date(Date.now() - 60_000)), kind: "open", thread, ohSession: "oh-3" } as SpongeRecord;
+    hand(folder, open);
+    hand(folder, { ...envelope(), kind: "close", thread });
+    expect(takeIn(store, folders)).toEqual({ taken: 2, refused: 0, left: 0 });
+    hand(folder, open);
+    takeIn(store, folders);
+    expect(asks(store)).toEqual([
+      { what: "open", post: thread, session: "session-a", oh_session: "oh-3" },
+      { what: "close", post: thread, session: "session-a", oh_session: null },
+    ]);
+  });
+
+  test("is refused for a note, and for a post the store does not have", () => {
+    const { store, folder, folders } = fresh();
+    const note = link(store, "note");
+    hand(folder, { ...envelope(), kind: "open", thread: note });
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
+    expect(store.stats().handedIn.lastRefused).toStartWith("a note is not opened");
+    hand(folder, { ...envelope(), kind: "close", thread: "0123456789abcdef" });
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
+    expect(store.stats().handedIn.lastRefused).toStartWith("no such post");
+    expect(asks(store)).toEqual([]);
+  });
+
+  test("names a post by its id, and an OH session in a few words", () => {
+    const now = new Date();
+    const base = { ...newEnvelope(CODEX, "session-a", "/work/demo", now), kind: "open" };
+    expect(parseRecord({ ...base, thread: "0123456789abcdef", ohSession: "oh-1" }, now)).toMatchObject({ kind: "open", thread: "0123456789abcdef", ohSession: "oh-1" });
+    for (const bad of [{ thread: "coverage" }, { thread: 7 }, { thread: "0123456789abcdef", ohSession: "x".repeat(201) }, { kind: "close" }])
+      expect(() => parseRecord({ ...base, ...bad }, now)).toThrow(BadRecordError);
+  });
+});

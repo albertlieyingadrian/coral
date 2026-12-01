@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync, type watch as Watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { putRecord } from "@hraness/coral/drop";
-import { StoreEvents, type Attention, type Change, type OpenRequest } from "../src/events.ts";
+import { StoreEvents, type Attention, type Change, type TabRequest } from "../src/events.ts";
 import { Live, type Round } from "../src/live.ts";
 import type { PostInput } from "../src/posts.ts";
 import { newEnvelope, type SpongeRecord } from "../src/records.ts";
@@ -383,14 +383,50 @@ describe("what changed", () => {
     const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
     post(store, { open: true, title: "Before Sponge was serving" });
     const events = new StoreEvents(store);
-    const asked: OpenRequest[] = [];
-    events.onOpen((o) => asked.push(o));
+    const asked: TabRequest[] = [];
+    events.onTab((o) => asked.push(o));
     const a = post(store, { open: true, ohSession: "oh-1", url: "https://example.org/a", title: "Open me" });
     post(store, { title: "Not asked to open" });
     post(store, { open: true, at: new Date(NOW.getTime() - 10 * 60_000).toISOString(), title: "Handed in late" });
     events.check();
     events.check();
-    expect(asked).toEqual([{ thread: a.thread, post: a.id, kind: "link", title: "Open me", url: "https://example.org/a", ohSession: "oh-1", session: "session-a", at: NOW.toISOString() }]);
+    expect(asked).toEqual([{ what: "open", thread: a.thread, post: a.id, kind: "link", title: "Open me", url: "https://example.org/a", ohSession: "oh-1", session: "session-a", at: NOW.toISOString() }]);
+  });
+
+  test("asks to open and close a tab come from any program, name the newest version, and reload no list", () => {
+    const path = join(scratch(), "store", "sponge.sqlite");
+    const store = new LinksStore(path, OWNER, { now: () => NOW });
+    const data = new TextEncoder().encode("<p>Coverage</p>");
+    const files = [{ path: "index.html", bytes: data.byteLength, sha256: new Bun.CryptoHasher("sha256").update(data).digest("hex") }];
+    const filePost = (title: string, at = NOW) => {
+      const input: PostInput = { id: newId(), at: at.toISOString(), by: CLAUDE, session: "session-a", kind: "file", title, files, name: "coverage", scope: "github.com/acme/widgets", place: "acme/widgets" };
+      return { id: input.id, ...store.posts.add(input, "cli", () => data) };
+    };
+    const first = filePost("Coverage, first", new Date(NOW.getTime() - 60_000));
+    const events = new StoreEvents(store, { filesAddress: (p) => `http://127.0.0.1:1/${p.id}/` });
+    const changes: Change[] = [];
+    const asked: TabRequest[] = [];
+    events.onChange((c) => changes.push(c));
+    events.onTab((o) => asked.push(o));
+    const second = filePost("Coverage, second");
+    events.check();
+    expect(second.thread).toBe(first.thread);
+    changes.length = 0;
+    const other = new LinksStore(path, OWNER, { now: () => NOW });
+    const ask = (what: "open" | "close", at = NOW) =>
+      other.posts.recordUse({ id: newId(), at: at.toISOString(), what, by: CODEX, session: "codex-1", ohSession: "oh-2", post: first.thread });
+    ask("open");
+    other.posts.recordUse({ id: newId(), at: NOW.toISOString(), what: "brief", by: CODEX, session: "codex-1", scope: "github.com/acme/widgets", shown: 3 });
+    ask("close");
+    ask("open", new Date(NOW.getTime() - 3 * 60_000));
+    events.check();
+    expect(asked.map((r) => [r.what, r.post, r.title, r.url, r.ohSession])).toEqual([
+      ["open", second.id, "Coverage, second", `http://127.0.0.1:1/${second.id}/`, "oh-2"],
+      ["close", second.id, "Coverage, second", `http://127.0.0.1:1/${second.id}/`, "oh-2"],
+    ]);
+    // A read or an ask changes no list the page shows.
+    expect(changes).toEqual([]);
+    other.close();
   });
 });
 
@@ -532,16 +568,37 @@ describe("serve --json", () => {
         buffer += decoder.decode(got.value, { stream: true });
       }
     };
+    const sponge = (...args: string[]) => {
+      const r = Bun.spawnSync([process.execPath, cli, ...args], { env: env(true), cwd: dir, stdout: "pipe", stderr: "pipe" });
+      if (r.exitCode !== 0) throw new Error(`oh-sponge ${args[0]} failed: ${r.stderr.toString()}`);
+      return r.stdout.toString();
+    };
     try {
       const address = await nextLine(20_000);
       expect(String(address.url)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/);
+      expect(String(address.files)).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect(address.files).not.toBe(new URL(String(address.url)).origin);
       expect(await nextLine()).toEqual({ event: "attention", new: 0, thread: null, title: null, ohSession: null, bySession: {} });
 
-      const posted = Bun.spawnSync([process.execPath, cli, "post", "https://example.org/coverage", "--title", "Coverage by package", "--why", "You asked which packages lack tests", "--open"], { env: env(true), cwd: dir });
-      expect(posted.exitCode).toBe(0);
+      sponge("post", "https://example.org/coverage", "--title", "Coverage by package", "--why", "You asked which packages lack tests", "--open");
       const told = [await nextLine(), await nextLine()];
       expect(told[0]).toMatchObject({ event: "open", kind: "link", title: "Coverage by package", url: "https://example.org/coverage", ohSession: "oh-7", session: "cli-session" });
       expect(told[1]).toMatchObject({ event: "attention", new: 1, title: "Coverage by package", ohSession: "oh-7", bySession: { "oh-7": 1 } });
+
+      // A file post opens from the viewer, on its own port.
+      writeFileSync(join(dir, "report.html"), "<!doctype html><title>Report</title><p>Three packages fell under 80%.</p>");
+      sponge("post", join(dir, "report.html"), "--as", "report", "--title", "Coverage report", "--why", "You asked for the numbers");
+      expect(await nextLine()).toMatchObject({ event: "attention", new: 2 });
+      expect(sponge("open", "report")).toStartWith("Asked OH to show “Coverage report”.");
+      const opened = await nextLine();
+      expect(opened).toMatchObject({ event: "open", kind: "file", title: "Coverage report", ohSession: "oh-7" });
+      expect(String(opened.url)).toStartWith(`${address.files}/`);
+      expect(String(opened.url)).toEndWith("/report.html");
+      const page = await fetch(String(opened.url));
+      expect(await page.text()).toContain("Three packages fell under 80%.");
+      expect(page.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+      expect(sponge("close", "report")).toStartWith("Asked OH to close “Coverage report”.");
+      expect(await nextLine()).toMatchObject({ event: "close", kind: "file", title: "Coverage report", url: opened.url });
     } finally {
       serve.stdin.end();
     }

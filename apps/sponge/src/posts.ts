@@ -341,12 +341,16 @@ export function gatherFiles(targets: string[], cwd: string): GatheredFile[] {
   return out;
 }
 
-/** The file a post opens on: `index.html` at the top, else the first page, else the first file. */
+/** The file a post opens on: `index.html` at the top, else the first page, else its README or other Markdown at the top, else the first file. */
 export function entryOf(files: readonly PostFile[]): string | undefined {
+  const top = (pattern: RegExp) => files.find((f) => !f.path.includes("/") && pattern.test(f.path))?.path;
   return (
     files.find((f) => f.path === "index.html")?.path ??
-    files.find((f) => !f.path.includes("/") && /\.html?$/i.test(f.path))?.path ??
+    top(/\.html?$/i) ??
     files.find((f) => /\.html?$/i.test(f.path))?.path ??
+    // A folder of notes opens on its README, as a repository does.
+    top(/^(readme|index)\.(md|markdown)$/i) ??
+    top(/\.(md|markdown)$/i) ??
     files[0]?.path
   );
 }

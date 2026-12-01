@@ -116,6 +116,7 @@ The link sections show 20 each, and a section with more says how many and goes t
 - **`oh-sponge brief`** prints what is worth knowing before work in this repository, in at most 40 lines: notes other sessions left for it, links the person sent in it, and posts made from it in the last 7 days. It only reads, so it runs in any sandbox.
 - **`oh-sponge note TEXT`** leaves a fact for the next session: a decision, a trap, where something lives. A note belongs to the repository it was written in. `--global` is for facts about the Mac.
 - **`oh-sponge posts`** lists what was posted, and `show` prints one post with the paths of its files, so a session can pick up another session's report. `copy` puts a post's files in a folder as a starting point.
+- **`oh-sponge open NAME`** asks OH to show a post in a tab beside the session, and `close` asks it to close that tab. Like `post --open`, they are for when the person asked to see something, and they show at once only for the selected session (see The panel host).
 - **`search`, `recent` and `show`** stay the way to find a link, with the same ranking (see The trial).
 
 Notes work across providers and accounts. Each provider and account keeps its own memory today (four account folders for Claude Code alone on the owner's Mac), and none of it crosses over.
@@ -177,13 +178,25 @@ Any other address opens in the default browser, as today. Only a visible tab hol
 
 **The page and OH.** OH says which session is selected: `?session=<OH session>` when it loads the page, and `window.sponge.select(id)` when the person moves to another session. For you puts that session's posts first, and a new note defaults to the repository it works in. `?tab=` and `window.sponge.show(tab)` pick the tab. The page keeps both in its address, so a reload keeps them.
 
-**Events.** `oh-sponge serve --json` prints its address on the first line, as before, then one JSON line per event. `attention` comes at once and again whenever it changes: how many posts are new, the newest one's title and OH session, and how many are new from each OH session. `open` and `close` name a tab an agent asked for; a request counts only within 2 minutes of its post, so a late one never pops up. Oh.app reads them from the pipe it already holds. Closing the program's input still stops it.
+**Events.** `oh-sponge serve --json` prints its address and the file viewer's (`files`) on the first line, then one JSON line per event. `attention` comes at once and again whenever it changes: how many posts are new, the newest one's title and OH session, and how many are new from each OH session. `open` and `close` name a tab an agent asked for, with the post's id, kind and title, the OH session that asked, and the address to load: a link's or page's own, or the viewer's address of a file post's newest version. An ask counts only within 2 minutes of when it was made, so a late one never pops up. `post --open`, `oh-sponge open` and `oh-sponge close` each write one row to the store's `uses` table, so an ask from any program on the Mac, or handed in from a sandbox, reaches the event reader the same way, and the report counts them. Oh.app reads the events from the pipe it already holds. Closing the program's input still stops it.
 
 **Who may open the panel.** `post --open` and `oh-sponge open` show the tab at once only when the post comes from the session the person has selected, or when the panel is already open. From any other session the post counts as new and nothing moves. A setting turns this off.
 
 **Lifetime.** Until Sponge is first used on a Mac, nothing runs: no helper and no web view. First use is the person opening the panel or an agent's first post, which Oh.app notices by watching the drop folder. From then on the helper starts a few seconds after OH launches, off the main thread, and restarts after a crash with a growing delay. The first time the panel opens, one line says what Sponge reads (this Mac's Claude Code and Codex transcripts) and where it keeps it, next to the switch that turns it off.
 
 **Devices.** A tab is an app or a post on a device. Local tabs load from 127.0.0.1. A tab from another device needs the Router to carry requests to that device's helper. A tab's identity already names its device, so the strip does not change when that arrives.
+
+### The file viewer
+
+`oh-sponge serve` runs a second server on 127.0.0.1 for posts' files, on a port of its own (`--files-port`, or one the system picks).
+
+- **Addresses.** A post's files are at `/<post id>.<signature>/<path>`. The signature is an HMAC of the id under a key made when the program starts, so an address can't be guessed, and every address stops working when the program stops. A tab keeps the post's id and asks Sponge for the address each time it loads. The viewer answers only to its own host names (`127.0.0.1` and `localhost` with its port), only to GET and HEAD, and only for files the post lists.
+- **Where a post opens.** On its `index.html`, else on another page, else on a README in Markdown. A post of one file opens on that file, and a post of pictures or data opens on a list of its files.
+- **What a page may do.** HTML and SVG run in a sandbox with scripts on and can load only their own post's files: no network, no other post, no Sponge, and no storage or cookies, since a sandboxed page has no origin of its own. Markdown is rendered to a page with scripts off; tags that act on the whole page, such as `script`, `meta`, `base` and `link`, show as text. CSV, XML and other text show as plain text. Pictures, sound and video run nothing, and a PDF opens in the browser's own viewer.
+- **Files that are gone.** The viewer answers 410 with a sentence that says so, and the page shows no link to them.
+- **What a page can still do.** A sandboxed page can still navigate itself, or open a window, to any address, carrying what it holds: only its own post's files, which the agent that posted them already had. OH's file tab therefore refuses navigation away from the post that the person did not start, and opens the links the person clicks in the default browser.
+
+Checked in Chrome for Testing 157 on a made-up store: a posted page read its own files and showed its own picture; its policy stopped it from reaching the web and Sponge's API; storage and cookies were refused; and in Markdown a script, an inline handler, a refresh and a base tag all did nothing.
 
 ## Coral as a framework
 
@@ -211,7 +224,7 @@ The first step ships the contract and the runtime path, with Sponge and one exam
 ## Security
 
 - **Three origins.** Sponge's page, posted files and local pages load from different ports, and the API checks Host, Origin and `Sec-Fetch-Site` as before. A posted file cannot call Sponge's API.
-- **Posted files run without network.** Their responses carry a policy that allows only their own files, and Markdown renders with scripts off.
+- **Posted files run without network.** Their responses carry a policy that allows only their own files, and Markdown renders with scripts off. The file viewer above has the details.
 - **The drop folder is untrusted input.** Records are size-limited, checked and scrubbed on the way in. A malformed record is dropped and counted, and `oh-sponge stats` shows the count with the last reason. Only real files and folders that the person owns are read, never a link or a named pipe, and at most 5,000 records wait: the newest beyond that are removed unread.
 - **An app is a program.** Its `server.ts` runs with the person's permissions, like any script an agent writes. Apps come only from the apps folder, and nothing downloads one. An app's page reaches only its own server.
 - **Notes are data** (above).
