@@ -66,7 +66,11 @@ export interface PostFilter {
   words?: string[];
   /** Archived ones too. */
   all?: boolean;
+  /** Only archived ones. */
+  archived?: boolean;
   session?: string;
+  /** Only posts from this OH session. */
+  ohSession?: string;
   limit?: number;
   /** Pinned ones first. */
   pinnedFirst?: boolean;
@@ -114,7 +118,7 @@ export class PostStore {
    * folder. Every file is checked against the size and hash the post lists before anything is
    * written. Returns false when the post was already there.
    */
-  add(input: PostInput, source: "cli" | "drop" | "import", read: (f: PostFile) => Uint8Array = () => {
+  add(input: PostInput, source: "cli" | "drop" | "import" | "page", read: (f: PostFile) => Uint8Array = () => {
     throw new PostError("The post's files are missing.");
   }): { created: boolean; thread: string } {
     const p = checkPost(input);
@@ -464,10 +468,15 @@ export class PostStore {
       where.push("t.last_at >= ?");
       args.push(f.since);
     }
-    if (!f.all) where.push("t.archived = 0");
+    if (f.archived) where.push("t.archived = 1");
+    else if (!f.all) where.push("t.archived = 0");
     if (f.session) {
       where.push("p.session = ?");
       args.push(f.session);
+    }
+    if (f.ohSession) {
+      where.push("p.oh_session = ?");
+      args.push(f.ohSession);
     }
     for (const w of f.words ?? []) {
       const like = `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;

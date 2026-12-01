@@ -232,10 +232,19 @@ const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX uses_at ON uses(at);
         -- Links people sent or saved, by when and where: a brief's links (SENT_HERE_SQL in
-        -- post-commands.ts). The condition must match that query word for word, or SQLite won't use
-        -- the index. It holds every column the query reads, so a brief never reads the table itself,
-        -- which on a cold start would mean thousands of reads across the whole file.
-        CREATE INDEX sightings_people ON sightings(at, key, project, by_kind, relation) WHERE by_kind = 'human' AND relation IN ('sent', 'saved') AND project IS NOT NULL;
+        -- post-commands.ts) and For you's (FROM_YOU_SQL in foryou.ts). Both queries must state this
+        -- condition word for word, or SQLite won't use the index. It holds every column they read,
+        -- so neither reads the table itself, which on a cold start would mean thousands of reads
+        -- across the whole file.
+        CREATE INDEX sightings_people ON sightings(at, key, project, by_kind, relation) WHERE by_kind = 'human' AND relation IN ('sent', 'saved');
+        -- Links agents sent the person, by when and in which session, leaving out subagents, whose
+        -- messages go to another agent: For you's Keeps coming up (COMING_UP_SQL in foryou.ts). Like
+        -- sightings_people, the query states this condition word for word and reads only the index.
+        CREATE INDEX sightings_agent_sends ON sightings(at, key, session, by_kind, relation, coalesce(json_extract(by_json, '$.subagent'), 0))
+          WHERE by_kind = 'agent' AND relation = 'sent' AND session IS NOT NULL AND coalesce(json_extract(by_json, '$.subagent'), 0) = 0;
+        -- Links the person opened from Sponge's page (OPENED in foryou.ts), without reading what
+        -- agents said about their searches.
+        CREATE INDEX feedback_opened ON feedback(by_kind, keys) WHERE verdict = 'opened';
       `);
     },
   },

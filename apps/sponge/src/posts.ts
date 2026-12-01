@@ -41,6 +41,12 @@ export const LIMITS = {
   name: 60,
 } as const;
 
+/** A note's title: its first line, cut to a title's length. */
+export function noteTitle(text: string): string {
+  const line = text.trim().split("\n")[0]!.trim();
+  return [...line].length > LIMITS.title ? `${[...line].slice(0, LIMITS.title - 1).join("").trimEnd()}…` : line;
+}
+
 /** A post's name: lower-case letters, digits, dots, dashes and underscores. */
 export const POST_NAME = /^[a-z0-9][a-z0-9._-]{0,59}$/;
 

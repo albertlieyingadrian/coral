@@ -9,8 +9,9 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ago, size, when } from "./format.ts";
-import { LIMITS, PostError, STDIN_TYPES, addressKind, asFile, checkPost, credentialIn, gatherFiles, placeOf, postRef, type GatheredFile, type Place, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
+import { LIMITS, PostError, STDIN_TYPES, addressKind, asFile, checkPost, credentialIn, gatherFiles, noteTitle, placeOf, postRef, type GatheredFile, type Place, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
 import type { Applied, SpongeRecord } from "./records.ts";
+import { FOR_PERSON } from "./foryou.ts";
 import { authorName, READING_LIST, type LinksStore } from "./store.ts";
 import type { Principal } from "./types.ts";
 import type { Owner } from "./url.ts";
@@ -39,7 +40,6 @@ export interface PostContext {
 }
 
 const DAY_MS = 864e5;
-const FOR_PERSON: PostKind[] = ["link", "page", "file"];
 /** How many posts in an hour before a session is reminded to update one instead. */
 const POSTS_AN_HOUR = 5;
 
@@ -159,8 +159,7 @@ export function note(ctx: PostContext, words: string[]): number {
   if (!text) throw new PostError('note needs the fact to leave: oh-sponge note "The release job reads the site from main when it publishes."');
   const global = ctx.flag("global");
   const place: Place = global ? { scope: "", name: "this Mac" } : placeOf(ctx.cwd);
-  const line = text.split("\n")[0]!.trim();
-  const title = [...line].length > LIMITS.title ? `${[...line].slice(0, LIMITS.title - 1).join("").trimEnd()}…` : line;
+  const title = noteTitle(text);
   const e = ctx.envelope();
   const { id: _id, at: _at, by: _by, session: _session, folder: _folder, ...checked } = checkPost({
     id: e.id, at: e.at, by: e.by, session: e.session, kind: "note", title, body: text, name: ctx.option("as")?.trim().toLowerCase(),
@@ -220,7 +219,7 @@ export function briefShares(have: Record<(typeof SECTIONS)[number], number>): Re
 
 /**
  * Where and when people sent or saved each link since a time. The index sightings_people (store.ts)
- * holds just these rows, so keep this condition the same as its.
+ * holds the rows people sent or saved, so this states its condition word for word.
  */
 export const SENT_HERE_SQL =
   "SELECT key, project, max(at) AS at FROM sightings WHERE at >= ? AND by_kind = 'human' AND relation IN ('sent', 'saved') AND project IS NOT NULL GROUP BY key, project";

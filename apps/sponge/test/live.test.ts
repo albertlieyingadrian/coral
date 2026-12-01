@@ -439,6 +439,7 @@ describe("the page's stream", () => {
     const events = stream(response.body!);
     try {
       expect(await events.next()).toBe("retry: 2000");
+      expect(await events.next()).toBe('event: attention\ndata: {"new":0}');
       store.save({ url: "https://www.sqlite.org/wal.html", by: PERSON, source: "cli" });
       served.events.check();
       expect(data(await events.next())).toEqual({ links: true, posts: false, new: 0 });
@@ -454,12 +455,28 @@ describe("the page's stream", () => {
     }
   });
 
+  test("opens with how many posts wait for the person", async () => {
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
+    post(store);
+    const served = await serveLinks(store, { assets: page, live: false });
+    const events = stream((await fetch(`${served.url}api/events`)).body!);
+    try {
+      expect(await events.next()).toBe("retry: 2000");
+      expect(await events.next()).toBe('event: attention\ndata: {"new":1}');
+      expect(await events.next(300)).toBeNull();
+    } finally {
+      await events.cancel();
+      await served.close();
+    }
+  });
+
   test("a change made from the page reaches it at once", async () => {
     const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
     const served = await serveLinks(store, { assets: page, live: false });
     const events = stream((await fetch(`${served.url}api/events`)).body!);
     try {
       expect(await events.next()).toBe("retry: 2000");
+      expect(await events.next()).toBe('event: attention\ndata: {"new":0}');
       const saved = await fetch(`${served.url}api/save`, {
         method: "POST",
         headers: { Origin: `http://127.0.0.1:${served.port}`, "Content-Type": "application/json" },

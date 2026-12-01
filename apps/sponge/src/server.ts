@@ -2,9 +2,13 @@ import { json, serveLocal, type Assets, type CallContext, type Served } from "@h
 import { buildUi } from "./build.ts";
 import { StoreEvents, type Change } from "./events.ts";
 import { getSearch, recordFeedback, recordSearch, type Filters, type Who } from "./feedback.ts";
+import { FOR_PERSON, forYou, places } from "./foryou.ts";
 import { Live, type LiveOptions } from "./live.ts";
+import { checkPost, noteTitle, POST_MARK_FIELDS, PostError, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
+import { newEnvelope } from "./records.ts";
 import { count, list, search, snippet, terms, VIEWS, type Query, type View } from "./search.ts";
 import { MARK_FIELDS, authorName, type LinksStore, type MarkField } from "./store.ts";
+import type { Principal } from "./types.ts";
 
 function filtersOf(value: unknown): Filters {
   const f = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -16,6 +20,8 @@ function filtersOf(value: unknown): Filters {
 
 /** A person in the panel; the page cannot tell which session it sits under. */
 const PANEL: Who = { kind: "human", app: "panel" };
+/** The person, as the author of what they write in the page. */
+const PERSON: Principal = { kind: "human", app: "oh-sponge" };
 
 function query(url: URL): Query {
   const p = url.searchParams;
@@ -44,8 +50,9 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 const LINKS_EVERY_MS = 5_000;
 
 /**
- * The page's stream of changes (server-sent events). It sends `change` with what changed and how
- * many posts wait for the person, and nothing else: no timer runs for a page that is open and idle.
+ * The page's stream of changes (server-sent events). It opens with `attention`, how many posts wait
+ * for the person, then sends `change` with what changed and that count again, and nothing else: no
+ * timer runs for a page that is open and idle.
  */
 function changeStream(events: StoreEvents, request: Request, context?: CallContext): Response {
   context?.keepOpen();
@@ -96,6 +103,7 @@ function changeStream(events: StoreEvents, request: Request, context?: CallConte
       request.signal.addEventListener("abort", () => stop());
       // How long a page waits before it connects again after the stream drops.
       send("retry: 2000\n\n");
+      send(`event: attention\ndata: ${JSON.stringify({ new: events.attention().new })}\n\n`);
     },
     cancel() {
       stop();
@@ -117,8 +125,77 @@ export function linksApi(store: LinksStore, events?: StoreEvents) {
   };
 }
 
-function linksCalls(store: LinksStore) {
+/** A post as the page shows it: with its author's name. */
+const shown = <T extends PostView>(p: T) => ({ ...p, who: authorName(p.by) });
+
+/** Search words for posts and notes: what the person typed, split at spaces. */
+const wordsOf = (url: URL) => (url.searchParams.get("q") ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 8);
+
+/** For you, posts and notes. */
+function postCalls(store: LinksStore) {
   return async (request: Request, path: string, url: URL): Promise<Response | null> => {
+    if (request.method === "GET" && path === "/api/foryou") {
+      const f = forYou(store, { now: store.now(), ohSession: url.searchParams.get("session") || null });
+      return json({ ...f, posted: { ...f.posted, items: f.posted.items.map(shown) } });
+    }
+    // The person looked at For you: posts up to the newest one shown are no longer new.
+    if (request.method === "POST" && path === "/api/seen") {
+      const b = await body(request);
+      if (typeof b.through !== "string" || Number.isNaN(Date.parse(b.through))) return json({ error: "through is not a time" }, 400);
+      return json({ seen: store.markForYouSeen(new Date(b.through)) });
+    }
+    if (request.method === "GET" && path === "/api/posts") {
+      const kinds = (url.searchParams.get("kind") ?? "").split(",").filter((k): k is PostKind => (FOR_PERSON as string[]).includes(k));
+      const filter = { kinds: kinds.length ? kinds : FOR_PERSON, words: wordsOf(url), archived: url.searchParams.get("archived") === "1", pinnedFirst: true };
+      const limit = Math.min(200, Number(url.searchParams.get("limit") ?? 100) || 100);
+      return json({ posts: store.posts.list({ ...filter, limit }).map(shown), total: store.posts.count(filter) });
+    }
+    if (request.method === "POST" && path === "/api/posts/mark") {
+      const b = await body(request);
+      const thread = String(b.thread ?? "");
+      const field = String(b.field ?? "") as PostMarkField;
+      const before = store.posts.view(thread);
+      if (!(POST_MARK_FIELDS as readonly string[]).includes(field) || !before) return json({ error: "bad mark" }, 400);
+      // An open is now, as the server tells time; the page's clock may be off.
+      const recorded = store.posts.mark(thread, field, field === "opened" ? store.now().toISOString() : (b.value ?? null));
+      return json({ recorded, post: shown(store.posts.view(thread)!) });
+    }
+    if (request.method === "GET" && path === "/api/notes") {
+      const scope = url.searchParams.get("scope");
+      const filter = {
+        kinds: ["note"] as PostKind[], words: wordsOf(url), archived: url.searchParams.get("archived") === "1", pinnedFirst: true,
+        scope: scope === null || scope === "" ? undefined : scope === "mac" ? null : scope,
+      };
+      // How long notes stay, so the page can say when one is about to leave and what deleting does.
+      const keep = { notes: store.retention.notesDays, deleted: store.retention.archivedDays };
+      return json({ notes: store.posts.list({ ...filter, limit: 200 }).map(shown), total: store.posts.count(filter), keep, ...places(store, url.searchParams.get("session") || null) });
+    }
+    // The person leaves a note for sessions, about one repository or the whole Mac.
+    if (request.method === "POST" && path === "/api/notes") {
+      const b = await body(request);
+      const text = typeof b.text === "string" ? b.text.trim() : "";
+      const scope = typeof b.scope === "string" && b.scope ? b.scope : null;
+      const place = scope === null ? "this Mac" : places(store).places.find((p) => p.scope === scope)?.place;
+      if (place === undefined) return json({ error: "Sponge doesn't know that place. Pick one from the list." }, 400);
+      try {
+        const e = newEnvelope(PERSON, undefined, undefined, store.now());
+        const note = checkPost({ id: e.id, at: e.at, by: e.by, kind: "note", title: noteTitle(text), body: text, scope, place });
+        const { thread } = store.posts.add(note, "page");
+        return json({ note: shown(store.posts.view(thread)!) });
+      } catch (error) {
+        if (error instanceof PostError) return json({ error: error.message }, 400);
+        throw error;
+      }
+    }
+    return null;
+  };
+}
+
+function linksCalls(store: LinksStore) {
+  const posts = postCalls(store);
+  return async (request: Request, path: string, url: URL): Promise<Response | null> => {
+    const answered = await posts(request, path, url);
+    if (answered) return answered;
     if (request.method === "GET" && path === "/api/links") {
       const q = query(url);
       const hits = q.text?.trim() ? search(store, q) : list(store, q);

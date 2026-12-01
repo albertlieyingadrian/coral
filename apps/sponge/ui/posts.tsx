@@ -1,0 +1,202 @@
+/** Posts: what agents made for the person. A row here is also how For you shows a post. */
+import { useEffect, useState } from "react";
+import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
+import type { PostKind } from "../src/posts.ts";
+import { highlight, hostOf, openLink, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+
+const MADE: Record<PostKind, string> = { link: "posted a link", page: "posted a page", file: "posted files", note: "wrote a note" };
+
+function Files({ post }: { post: Post }) {
+  const shown = post.files.slice(0, 50);
+  return (
+    <ul className="files">
+      {shown.map((f) => (
+        <li key={f.path}>
+          <span className="path">{f.path}</span>
+          <span className="size">{size(f.bytes)}</span>
+          {post.entry === f.path && post.files.length > 1 && <span className="size">opens first</span>}
+        </li>
+      ))}
+      {post.files.length > shown.length && <li className="sightings-status">and {post.files.length - shown.length} more</li>}
+      {!post.filesHere && <li className="sightings-status">The files are on another Mac.</li>}
+    </ul>
+  );
+}
+
+export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, onToggle, onOpen, onPin, onArchive }: {
+  post: Post; selected: boolean; expanded: boolean; dot?: boolean; terms?: string[];
+  onSelect(): void; onToggle(): void; onPin(): void; onArchive(): void;
+  /** Opened by its link, which the browser opens, or by the Open button, which opens it here. */
+  onOpen(here: boolean): void;
+}) {
+  const where = post.url ? hostOf(post.url) : (post.place ?? "this Mac");
+  const letter = post.kind === "page" ? "P" : post.kind === "file" ? "F" : undefined;
+  return (
+    <li className={cx("row", selected && "is-selected", expanded && "is-expanded", post.archived && "is-archived")} onMouseDown={onSelect} aria-selected={selected}>
+      <Avatar text={post.place ?? where} letter={letter ?? where} title={post.kind} />
+      <div className="row-main">
+        <div className="row-title">
+          {dot && <span className="dot" title="New since you last looked" />}
+          {post.url ? (
+            <a href={post.url} target="_blank" rel="noopener noreferrer" title={post.url} onClick={() => onOpen(false)} onAuxClick={() => onOpen(false)}>
+              {highlight(post.title, terms)}
+            </a>
+          ) : (
+            <button type="button" className="title-button" onClick={onToggle}>
+              {highlight(post.title, terms)}
+            </button>
+          )}
+        </div>
+        {post.why && <p className="why">{highlight(post.why, terms)}</p>}
+        <div className="row-meta">
+          <span>
+            <span className={`who who--${post.by.kind}`}>{post.who}</span> {MADE[post.kind]}{" "}
+            <time title={new Date(post.at).toLocaleString()}>{timeAgo(post.at)}</time>
+          </span>
+          {post.sessionTitle && <span className="session">in “{post.sessionTitle}”</span>}
+          {post.place && <span className="project">{post.place}</span>}
+          {post.kind === "file" && <span>{plural(post.files.length, "file")}, {size(post.bytes)}</span>}
+          {post.url && post.kind === "link" && <span className="host">{where}</span>}
+          {post.versions > 1 && <span>version {post.versions}</span>}
+          {post.pinned && <span className="pinned">pinned</span>}
+        </div>
+        {expanded && post.kind === "file" && <Files post={post} />}
+      </div>
+      <div className="row-actions">
+        {post.kind === "file" ? (
+          <button type="button" className="c-button" onClick={onToggle}>
+            {expanded ? "Less" : "Files"}
+          </button>
+        ) : (
+          <button type="button" className="c-button" onClick={() => onOpen(true)}>
+            Open
+          </button>
+        )}
+        <button type="button" className="c-button" onClick={onPin}>
+          {post.pinned ? "Unpin" : "Pin"}
+        </button>
+        <button type="button" className="c-button" onClick={onArchive}>
+          {post.archived ? "Unarchive" : "Archive"}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** Open, pin and archive, each told to the server and undoable. */
+export function usePostActions(reload: () => void) {
+  const shell = useShell();
+  const mark = (post: Post, field: "archived" | "pinned" | "opened", value: boolean) =>
+    shell.write<{ recorded: boolean; post: Post }>("api/posts/mark", { thread: post.thread, field, value }, { keepalive: field === "opened" });
+  const flip = async (post: Post, field: "archived" | "pinned", done: [string, string]) => {
+    const value = !post[field];
+    try {
+      await mark(post, field, value);
+      reload();
+      shell.toast(value ? done[0] : done[1], () => void mark(post, field, !value).then(reload, (e) => shell.toast((e as Error).message)));
+    } catch (e) {
+      shell.toast((e as Error).message);
+    }
+  };
+  return {
+    /** The person opened it: by its link, or with the Open button or o, which open it here. */
+    opened(post: Post, openHere: boolean) {
+      if (openHere && post.url) openLink(post.url);
+      void mark(post, "opened", true).then(reload, () => {});
+    },
+    archive: (post: Post) => flip(post, "archived", ["Archived", "Back in Posts"]),
+    pin: (post: Post) => flip(post, "pinned", ["Pinned to the top of Posts", "Unpinned"]),
+  };
+}
+
+const KINDS: { id: string; label: string }[] = [
+  { id: "", label: "All" },
+  { id: "link", label: "Links" },
+  { id: "page", label: "Pages" },
+  { id: "file", label: "Files" },
+];
+
+export function PostsView({ tick, query, first }: { tick: number; query: string; first: number }) {
+  const shell = useShell();
+  const [kind, setKind] = useState("");
+  const [archived, setArchived] = useState(false);
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (kind) params.set("kind", kind);
+  if (archived) params.set("archived", "1");
+  const { data, error, reload } = useRead<{ posts: Post[]; total: number }>(`api/posts?${params}`, [tick]);
+  const posts = data?.posts ?? [];
+  const { selected, select, move, after } = useSelection(posts.map((p) => p.thread), first);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const actions = usePostActions(reload);
+  const current = posts.find((p) => p.thread === selected);
+  const terms = words(query);
+
+  useEffect(() => shell.reading(expanded !== null), [expanded]);
+  useEffect(() => {
+    if (data) shell.status(query ? `${plural(data.total, "post")} match` : `${plural(data.total, archived ? "archived post" : "post")}`);
+  }, [data]);
+
+  const archive = (post: Post) => {
+    select(after(post.thread));
+    void actions.archive(post);
+  };
+  useKeys({
+    j: () => move(1),
+    k: () => move(-1),
+    ArrowDown: () => move(1),
+    ArrowUp: () => move(-1),
+    Enter: () => current?.kind === "file" && setExpanded((e) => (e === current.thread ? null : current.thread)),
+    o: () => current && actions.opened(current, true),
+    e: () => current && archive(current),
+    p: () => current && void actions.pin(current),
+    Escape: (event) => {
+      if (typing(event)) return;
+      if (expanded) setExpanded(null);
+      else select(null);
+    },
+  });
+
+  return (
+    <>
+      <div className="subbar">
+        {KINDS.map((k) => (
+          <Chip key={k.id} active={kind === k.id} onClick={() => setKind(k.id)}>
+            {k.label}
+          </Chip>
+        ))}
+        <span className="spacer" />
+        <Chip active={archived} onClick={() => setArchived((a) => !a)} title="Posts taken off the list. They leave for good after 30 days.">
+          Archived
+        </Chip>
+      </div>
+      {error && <p className="banner">{error}</p>}
+      {data && posts.length === 0 && (
+        <div className="empty">
+          {query
+            ? `No posts match “${query}”.`
+            : archived
+              ? "Nothing archived."
+              : "No posts yet. When an agent makes something for you, a page, a report or a link, it posts it here with oh-sponge post."}
+        </div>
+      )}
+      <ol className="rows">
+        {posts.map((p) => (
+          <PostRow
+            key={p.thread}
+            post={p}
+            terms={terms}
+            selected={p.thread === selected}
+            expanded={p.thread === expanded}
+            onSelect={() => select(p.thread)}
+            onToggle={() => setExpanded((e) => (e === p.thread ? null : p.thread))}
+            onOpen={(here) => actions.opened(p, here)}
+            onPin={() => void actions.pin(p)}
+            onArchive={() => archive(p)}
+          />
+        ))}
+      </ol>
+      {data && data.total > posts.length && <p className="more-note">Showing the newest {posts.length}. Search to find the rest.</p>}
+    </>
+  );
+}

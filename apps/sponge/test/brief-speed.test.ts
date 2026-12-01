@@ -1,14 +1,16 @@
 /**
- * How long a session waits for `oh-sponge brief`. What always runs is the guard that matters in any
- * weather: the brief's one query over sightings reads only its own index. The timings run on a
- * store larger than a heavy user's (big-store.ts) only when asked, since a busy Mac or a slow test
- * machine would fail them for reasons of its own:
+ * How long a session waits for `oh-sponge brief`, and the page for For you. What always runs is the
+ * guard that matters in any weather: the brief's one query over sightings reads only its own index
+ * (foryou.test.ts guards For you's). The timings run on a store larger than a heavy user's
+ * (big-store.ts) only when asked, since a busy Mac or a slow test machine would fail them for
+ * reasons of its own:
  *
  *   SPONGE_TIMING=1 bun test test/brief-speed.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { COMING_UP_SQL, forYou, FROM_YOU_SQL } from "../src/foryou.ts";
 import { composeBrief, formatBrief, SENT_HERE_SQL } from "../src/post-commands.ts";
 import { placeOf } from "../src/posts.ts";
 import { LinksStore } from "../src/store.ts";
@@ -52,6 +54,37 @@ describe.if(!!process.env.SPONGE_TIMING)("timed on a large store", () => {
       console.log(`brief, in the program: first ${times[0]!.toFixed(1)} ms, median ${median(times).toFixed(1)} ms`);
       expect(text).toStartWith("Sponge brief for acme/widgets: 60 notes, 200 notes for the whole Mac,");
       expect(text.split("\n").length).toBeLessThanOrEqual(40);
+      expect(median(times)).toBeLessThan(100);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("For you takes well under 100 ms", () => {
+    const store = new LinksStore(path, OWNER, { now: () => NOW, readOnly: true });
+    try {
+      // With this much data, too, each query reads only its indexes.
+      const at = NOW.toISOString();
+      const queries: [string, (string | number)[]][] = [[FROM_YOU_SQL, [at, 20]], [COMING_UP_SQL, [at, at, 3, 20]]];
+      const reads = queries.flatMap(([sql, args]) =>
+        (store.db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[])
+          .map((r) => r.detail)
+          .filter((d) => /^(SCAN|SEARCH) (sightings|feedback|f)\b/.test(d)),
+      );
+      expect(reads.every((d) => d.includes("USING COVERING INDEX"))).toBe(true);
+      const times: number[] = [];
+      let f = forYou(store, { now: NOW });
+      for (let i = 0; i < 15; i++) {
+        const t = performance.now();
+        f = forYou(store, { now: NOW, ohSession: "oh-1" });
+        times.push(performance.now() - t);
+      }
+      console.log(
+        `For you: first ${times[0]!.toFixed(1)} ms, median ${median(times).toFixed(1)} ms;` +
+          ` ${f.posted.items.length}+${f.posted.more} posts, ${f.fromYou.items.length}+${f.fromYou.more} from you, ${f.comingUp.items.length}+${f.comingUp.more} coming up`,
+      );
+      expect(f.posted.items.length).toBe(30);
+      expect(f.fromYou.items.length).toBe(20);
       expect(median(times)).toBeLessThan(100);
     } finally {
       store.close();

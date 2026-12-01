@@ -1,6 +1,7 @@
 /**
  * A large made-up store for timing: 160,000 sightings over two months from 60 folders, 40,000
- * links, 1,760 notes and 3,150 posts, without the search index. The same on every run.
+ * links, 1,760 notes, 3,150 posts and 6,600 feedback rows, without the search index. The same on
+ * every run.
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -87,6 +88,11 @@ export function buildBigStore(dir: string, path: string): string {
     // Posts for the person over 30 days: 150 here and 3,000 elsewhere.
     for (let i = 0; i < 150; i++) add("file", scopes[0]!, ago(rand(30 * 24) * 36e5));
     for (let i = 0; i < 3000; i++) add("file", scopes[1 + rand(40)]!, ago(rand(30 * 24) * 36e5));
+
+    // What agents said about 6,000 searches, and 600 links the person opened from the page.
+    const feedback = db.query("INSERT INTO feedback (id, at, verdict, keys, noise, by_kind, app) VALUES (?, ?, ?, ?, '[]', ?, ?)");
+    for (let i = 0; i < 6000; i++) feedback.run(`fa${i}`, ago(rand(60 * 24) * 36e5), rand(3) ? "helped" : "missed", JSON.stringify([`https://site-${rand(400)}.example.com/articles/${rand(40_000)}`]), "agent", "claude-code");
+    for (let i = 0; i < 600; i++) feedback.run(`fh${i}`, ago(rand(60 * 24) * 36e5), "opened", JSON.stringify([`https://site-${rand(400)}.example.com/articles/${rand(40_000)}`]), "human", "panel");
   })();
   store.posts.rebuildThreads();
   db.run("PRAGMA wal_checkpoint(TRUNCATE)");

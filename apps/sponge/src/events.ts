@@ -10,6 +10,7 @@
  * notices other programs' writes, and each change made through the page. When nothing changed it
  * costs two small queries.
  */
+import { unseenPosts } from "./foryou.ts";
 import type { PostKind } from "./posts.ts";
 import type { LinksStore } from "./store.ts";
 
@@ -21,8 +22,8 @@ export interface Change {
 /** Posts the person has not seen yet. */
 export interface Attention {
   /**
-   * How many: posts and links agents sent the person in the last 14 days, not archived, not
-   * opened since their latest version, and newer than the person's last look at For you.
+   * How many: posts agents made for the person in the last 14 days, not archived, not opened
+   * since their latest version, and newer than the person's last look at For you (foryou.ts).
    */
   new: number;
   /** The newest one. */
@@ -46,7 +47,6 @@ export interface OpenRequest {
   at: string;
 }
 
-const NEW_DAYS = 14;
 /** A request to show a post counts only this soon after it was posted, so a late one never pops up. */
 const OPEN_WITHIN_MS = 120_000;
 
@@ -160,17 +160,7 @@ export class StoreEvents {
   }
 
   private readAttention(): Attention {
-    const since = new Date(this.store.now().getTime() - NEW_DAYS * 864e5).toISOString();
-    const seen = this.store.forYouSeen();
-    const rows = this.store.db
-      .query(
-        `SELECT t.thread, coalesce(nullif(t.title, ''), p.title) AS title, p.oh_session AS ohSession
-           FROM threads t JOIN posts p ON p.id = t.latest
-          WHERE t.kind != 'note' AND t.archived = 0 AND t.last_at > ?
-            AND (t.opened_at IS NULL OR t.opened_at < t.last_at) AND p.by_kind != 'human'
-          ORDER BY t.last_at DESC, t.thread DESC`,
-      )
-      .all(seen && seen > since ? seen : since) as { thread: string; title: string; ohSession: string | null }[];
+    const rows = unseenPosts(this.store, this.store.now());
     const bySession: Record<string, number> = {};
     for (const r of rows) if (r.ohSession) bySession[r.ohSession] = (bySession[r.ohSession] ?? 0) + 1;
     const first = rows[0];

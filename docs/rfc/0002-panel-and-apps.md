@@ -93,16 +93,21 @@ The drop folder is also the boundary. A sandboxed session can hand in a record a
 
 ## What the person sees
 
+The page has four tabs: **For you**, **Posts**, **Notes** and **Links**, which keeps the reading list and the other views as they were. Keys 1 to 4 switch tabs and `/` searches.
+
 The panel opens on **For you**, a list short enough to read:
 
-1. **Posted to you:** posts for the person from the last 14 days that are not archived, newest first, each with its reason and where it came from. Posts from the session selected in OH come first.
+1. **Posted to you:** link, page and file posts for the person from the last 14 days that are not archived, newest first, each with its reason and where it came from. Posts from the session selected in OH come first. It shows 30.
 2. **From you:** links the person sent or saved in the last 30 days and has not opened. On the owner's store that is 33, 5 of them from the last week.
-3. **Keeps coming up:** links agents sent the person in three or more sessions within 14 days that the person has not opened. On the owner's store that is 2; at two sessions it would be 20.
+3. **Keeps coming up:** links agents sent the person in three or more sessions within 14 days that the person has not opened and did not send or save themselves. A subagent shares its parent's session, so subagents are left out of the count. On the owner's store that is 2; at two sessions it would be 20.
 
-The reading list and the other views stay as they are. A Notes view shows what sessions told each other, and the person can add and delete notes there.
+The link sections show 20 each, and a section with more says how many and goes to Posts or Links. Typing in the search field on For you searches Links, and clearing it comes back.
 
-- **New.** A post is new until the person has looked at For you after it arrived. While the panel is hidden and something is new, OH shows a small count at the bottom of the session column, and clicking it opens the panel. With nothing new, nothing shows.
-- **Opened** is recorded per post, when its tab or address opens.
+**Posts** lists every post, with filters for links, pages and files, and a list of archived posts. **Notes** shows what sessions told each other. The person can add a note for one repository or for every session on this Mac (the selected session's repository is the default), and pin or delete notes. Deleting archives a note, so it can be undone, and it leaves after 30 days. Notes leave 90 days after they were last written unless pinned, and a note in its last two weeks says so.
+
+- **New.** A post is new until the person has looked at For you after it arrived. While For you is visible, the page tells Sponge the newest post it showed (`POST /api/seen`), which clears the count. Posts that were new keep a dot until the page is hidden or the person picks another tab, and the page's title carries the count, as `(2) Sponge`. While the panel is hidden and something is new, OH shows a small count at the bottom of the session column, and clicking it opens the panel. With nothing new, nothing shows.
+- **Opened.** A post is opened when the person opens it by its title, its Open button or `o`. A link is opened when the person opened it from the page, which records an `opened` feedback by the person, or marked it read. For you leaves out opened links, and Links still has them.
+- **Undo.** Archiving, deleting and pinning show a short notice with Undo, and `z` undoes.
 - **Answering.** Each post names the session that made it. Clicking the name selects that session in OH, and the reply is an ordinary message there. The panel has no second place to type to an agent.
 - **Volume.** In one week agents sent the person 317 links to the owner's own pull requests. A post for each would bury the list. Routine PR and CI links stay where they already show (the session row's PR badge, the work view), and the command reminds a session that has posted more than 5 times in an hour to update a named post instead.
 
@@ -170,6 +175,8 @@ Oh.app keeps one helper process and draws tabs.
 
 Any other address opens in the default browser, as today. Only a visible tab holds a web view; a tab hidden for 10 minutes gives its web view back and reloads when it is selected.
 
+**The page and OH.** OH says which session is selected: `?session=<OH session>` when it loads the page, and `window.sponge.select(id)` when the person moves to another session. For you puts that session's posts first, and a new note defaults to the repository it works in. `?tab=` and `window.sponge.show(tab)` pick the tab. The page keeps both in its address, so a reload keeps them.
+
 **Events.** `oh-sponge serve --json` prints its address on the first line, as before, then one JSON line per event. `attention` comes at once and again whenever it changes: how many posts are new, the newest one's title and OH session, and how many are new from each OH session. `open` and `close` name a tab an agent asked for; a request counts only within 2 minutes of its post, so a late one never pops up. Oh.app reads them from the pipe it already holds. Closing the program's input still stops it.
 
 **Who may open the panel.** `post --open` and `oh-sponge open` show the tab at once only when the post comes from the session the person has selected, or when the panel is already open. From any other session the post counts as new and nothing moves. A setting turns this off.
@@ -222,9 +229,12 @@ The first step ships the contract and the runtime path, with Sponge and one exam
 | the panel is shown and nothing is new | under 2 ms of main-thread time in 30 s (1.1 ms today) | the host's probe |
 | the first web view | never waits on the main thread for macOS (Oh.app #495) | a host test |
 | `brief` | under 100 ms on a 60 MB store | a test |
+| For you | under 100 ms on a 160 MB store (27 ms) | a test |
 | the store | rows under 60 MB, files under 500 MB | `report` |
 
-The 20-second and 30-second polls are gone. The helper watches each transcript folder with everything under it, each drop folder, and the store's write-ahead log, which every other program's write appends to. The page keeps one event stream open while it is visible. Posts reach it at once and new links at most every 5 seconds, and while the person is scrolled down or reading a row, new links wait behind a "Show newer links" button.
+For you is three queries, and each reads only covering indexes. Keeps coming up has an index of its own, over agents' sends outside subagents.
+
+The 20-second and 30-second polls are gone. The helper watches each transcript folder with everything under it, each drop folder, and the store's write-ahead log, which every other program's write appends to. The page keeps one event stream open while it is visible. The stream opens with how many posts are new, then sends each change with that count again. Posts reach it at once and new links at most every 5 seconds. While the person is scrolled down or has a row open, changes wait behind a button ("Show what's new" on For you), except within 6 seconds of the page's own write, whose echo reads again in place. A page shown again after being hidden reads again the same way.
 
 Bun's watcher on macOS can report several changes as one and name only one of them, even when they were in different folders (measured with Bun 1.3.14). So an event is a hint, never the whole list:
 
@@ -265,4 +275,7 @@ Proposed here, and built this way unless the owner says otherwise:
 - The name For you, and its three sections.
 - Agents open the panel only for the selected session.
 - Files are kept 30 days after they were last opened, within 500 MB.
+- For you shows 30 posts and 20 links in each link section, and says how many more there are.
+- A link counts as opened when the person opens it from the page or marks it read.
+- Deleting a note archives it, with Undo, and it leaves after 30 days.
 - OH's own sessions learn about Sponge from the session card, and one setting turns agent posts off.
