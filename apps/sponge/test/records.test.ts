@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BadRecordError, putRecord } from "@hraness/coral/drop";
 import { getSearch, recordSearch } from "../src/feedback.ts";
@@ -262,7 +263,7 @@ describe("taking records in", () => {
   test("leaves a record from a newer build where it is", () => {
     const { store, folder, folders } = fresh();
     hand(folder, { ...save(WAL), id: "1111111111111111", v: RECORD_FORMAT + 1 });
-    hand(folder, { ...envelope(), id: "2222222222222222", kind: "post", title: "A kind added later" });
+    hand(folder, { ...envelope(), id: "2222222222222222", kind: "app-event", title: "A kind added later" });
     hand(folder, { ...save(BUN), id: "3333333333333333" });
     expect(takeIn(store, folders)).toEqual({ taken: 1, refused: 0, left: 2 });
     expect(readdirSync(folder).sort()).toEqual(["1111111111111111", "2222222222222222"]);
@@ -345,12 +346,98 @@ describe("checking a record", () => {
 
   test("tells a newer build's record from a bad one", () => {
     expect(() => parseRecord({ ...base, v: 2 }, now)).toThrow(NewerRecordError);
-    expect(() => parseRecord({ ...base, kind: "post" }, now)).toThrow(NewerRecordError);
+    expect(() => parseRecord({ ...base, kind: "app-event" }, now)).toThrow(NewerRecordError);
     expect(() => parseRecord({ ...base, kind: "Not A Kind" }, now)).toThrow(BadRecordError);
   });
 
   test("drops filters it does not know instead of refusing the search", () => {
     const parsed = parseRecord({ ...base, kind: "search", search: "s234567", command: "recent", query: "", results: [], filters: { view: "everything", by: "robot", kinds: ["pr", 7], host: "example.com", since: "soon" } }, now);
     expect(parsed).toMatchObject({ kind: "search", filters: { view: undefined, by: undefined, kinds: ["pr"], host: "example.com", since: undefined } });
+  });
+});
+
+describe("a post handed in", () => {
+  const SCOPE = "github.com/acme/widgets";
+  const PAGE = new TextEncoder().encode("<h1>Coverage</h1>");
+  const listed = (path: string, data: Uint8Array) => ({ path, bytes: data.byteLength, sha256: createHash("sha256").update(data).digest("hex") });
+  const post = (over: Record<string, unknown> = {}, by: Principal = CODEX): SpongeRecord =>
+    ({ ...envelope(new Date(), by), kind: "post", post: { kind: "file", title: "Coverage by package", why: "auth fell to 61%", scope: SCOPE, place: "acme/widgets", files: [listed("report.html", PAGE)], ...over } }) as SpongeRecord;
+  const lastRefused = (store: LinksStore) => store.stats().handedIn.lastRefused ?? "";
+
+  test("brings its files into Sponge's own folder, byte for byte, and leaves the drop folder empty", () => {
+    const { store, folder, folders } = fresh();
+    const record = post();
+    putRecord([folder], record.id, record, [{ path: "report.html", data: PAGE }]);
+    expect(takeIn(store, folders)).toEqual({ taken: 1, refused: 0, left: 0 });
+    expect(store.posts.view(record.id)).toMatchObject({ id: record.id, title: "Coverage by package", why: "auth fell to 61%", scope: SCOPE, filesHere: true, by: CODEX, session: "session-a", folder: "/work/demo", at: record.at });
+    expect(readFileSync(join(store.posts.filesDir!, record.id, "report.html"))).toEqual(Buffer.from(PAGE));
+    expect(store.db.query("SELECT source FROM posts WHERE id = ?").get(record.id)).toEqual({ source: "drop" });
+    expect(readdirSync(folder)).toEqual([]);
+
+    // Handing in the same post again adds nothing.
+    putRecord([folder], record.id, record, [{ path: "report.html", data: PAGE }]);
+    expect(takeIn(store, folders)).toEqual({ taken: 1, refused: 0, left: 0 });
+    expect(store.posts.stats()).toMatchObject({ posts: 1, threads: 1 });
+  });
+
+  test("is refused when a file changed after it was handed in, or was never handed in", () => {
+    const { store, folder, folders } = fresh();
+    const changed = post();
+    const path = putRecord([folder], changed.id, changed, [{ path: "report.html", data: PAGE }]);
+    writeFileSync(join(path, "files", "report.html"), "<h1>Changed!!!</h1>".slice(0, PAGE.byteLength));
+    const missing = post({ files: [listed("report.html", PAGE), listed("chart.svg", PAGE)] });
+    putRecord([folder], missing.id, missing, [{ path: "report.html", data: PAGE }]);
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 2, left: 0 });
+    expect(store.posts.has(changed.id)).toBe(false);
+    expect(store.posts.has(missing.id)).toBe(false);
+    expect(existsSync(join(store.posts.filesDir!, changed.id))).toBe(false);
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  test("is refused when Sponge's own checks refuse it, saying why without repeating a credential", () => {
+    const { store, folder, folders } = fresh();
+    const leaky = new TextEncoder().encode(`# Deploy\nTOKEN=${SECRETS.github}\n`);
+    const record = post({ files: [listed("notes.md", leaky)] });
+    putRecord([folder], record.id, record, [{ path: "notes.md", data: leaky }]);
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
+    expect(lastRefused(store)).toStartWith("notes.md:2 holds what looks like a GitHub token");
+    expect(lastRefused(store)).not.toContain(SECRETS.github);
+
+    const long = post({ kind: "note", files: undefined, body: "Merge the copy first.", title: "t".repeat(200) });
+    hand(folder, long);
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
+    expect(lastRefused(store)).toStartWith("A title is at most 120 characters");
+    expect(store.posts.stats().posts).toBe(0);
+  });
+
+  test("in a person's name is recorded as relayed, since a sandboxed program can claim anyone", () => {
+    const { store, folder, folders } = fresh();
+    const record = post({}, { kind: "human", app: "oh-sponge" });
+    putRecord([folder], record.id, record, [{ path: "report.html", data: PAGE }]);
+    takeIn(store, folders);
+    expect(store.posts.view(record.id)!.by).toEqual({ kind: "human", via: "relay", app: "oh-sponge" });
+  });
+
+  test("is applied before the pin handed in with it, and the pin is placed by when it was made", () => {
+    const { store, folder, folders } = fresh();
+    const note = post({ kind: "note", files: undefined, body: "host-run queues heavy checks." });
+    const pin = { ...envelope(minutesAgo(1)), kind: "post-mark", thread: note.id, field: "pinned", value: true } as SpongeRecord;
+    hand(folder, pin); // handed in first
+    hand(folder, note);
+    expect(takeIn(store, folders)).toEqual({ taken: 2, refused: 0, left: 0 });
+    expect(store.posts.view(note.id)).toMatchObject({ kind: "note", pinned: true });
+
+    // The person unpins it now; the handed-in pin, made earlier, does not win it back.
+    store.posts.mark(note.id, "pinned", false);
+    hand(folder, { ...pin, id: "0123456789abcdef" });
+    takeIn(store, folders);
+    expect(store.posts.view(note.id)!.pinned).toBe(false);
+  });
+
+  test("a mark for a post the store does not have is refused", () => {
+    const { store, folder, folders } = fresh();
+    hand(folder, { ...envelope(), kind: "post-mark", thread: "0123456789abcdef", field: "archived", value: true });
+    expect(takeIn(store, folders)).toEqual({ taken: 0, refused: 1, left: 0 });
+    expect(lastRefused(store)).toStartWith("no such post");
   });
 });

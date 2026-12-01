@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { indexTranscripts } from "../src/indexer.ts";
-import { parseRetention } from "../src/retention.ts";
+import { DEFAULT_RETENTION, parseRetention } from "../src/retention.ts";
 import { list, search } from "../src/search.ts";
 import { LinksStore } from "../src/store.ts";
 import { canonicalize } from "../src/url.ts";
@@ -67,9 +67,9 @@ describe("each sighting's tier comes from the sighting alone", () => {
   });
 
   test("settings: missing or nonsense values keep the defaults", () => {
-    expect(parseRetention({ workDays: 7, researchDays: "x" })).toEqual({ workDays: 7, researchDays: 30 });
-    expect(parseRetention({ workDays: -1, researchDays: Infinity })).toEqual({ workDays: 14, researchDays: 30 });
-    expect(parseRetention(undefined)).toEqual({ workDays: 14, researchDays: 30 });
+    expect(parseRetention({ workDays: 7, researchDays: "x" })).toEqual({ ...DEFAULT_RETENTION, workDays: 7 });
+    expect(parseRetention({ workDays: -1, researchDays: Infinity })).toEqual(DEFAULT_RETENTION);
+    expect(parseRetention(undefined)).toEqual(DEFAULT_RETENTION);
   });
 });
 
@@ -92,7 +92,7 @@ describe("pruning", () => {
     expect(work()).not.toContain(key(PR));
     expect(reading()).toEqual(expect.arrayContaining([key(BUN), key("https://arxiv.org/abs/2401.00001"), key("https://www.youtube.com/watch?v=dQw4w9WgXcQ")]));
     expect(store.resolve(DUCKDB)).not.toBeNull(); // research lasts 30 days
-    expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, links: 0, searches: 0 }); // pruning twice is pruning once
+    expect(store.prune({ now: later(15) })).toEqual({ sightings: 0, links: 0, searches: 0, posts: 0, postFiles: 0, postBytes: 0, uses: 0 }); // pruning twice is pruning once
     // The search index was merged, so the pruned rows' words are gone from disk too.
     expect(store.db.query("SELECT value FROM meta WHERE name = 'compacted_at'").get()).toEqual({ value: later(15).toISOString() });
     store.close();

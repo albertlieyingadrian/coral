@@ -26,9 +26,19 @@ export interface Retention {
   workDays: number;
   /** Days to keep what agents mentioned or opened without sending it to a person. */
   researchDays: number;
+  /** Days a note stays unless it is pinned (posts.ts). */
+  notesDays: number;
+  /** Days an archived post stays before it leaves. */
+  archivedDays: number;
+  /** Days a post's files stay after they were last opened, or posted when never opened, unless pinned. */
+  filesDays: number;
+  /** Days an earlier version of a named post keeps its files once a newer one arrives. */
+  versionDays: number;
+  /** Megabytes all posts' files may take together; the least recently opened leave first. */
+  filesMB: number;
 }
 
-export const DEFAULT_RETENTION: Retention = { workDays: 14, researchDays: 30 };
+export const DEFAULT_RETENTION: Retention = { workDays: 14, researchDays: 30, notesDays: 90, archivedDays: 30, filesDays: 30, versionDays: 7, filesMB: 500 };
 
 const DAY = 864e5;
 

@@ -21,6 +21,9 @@ describe("a compiled oh-sponge", () => {
     const env = { PATH: "/usr/bin:/bin", HOME: join(dir, "home"), OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"), OH_SPONGE_CONFIG: join(dir, "none.json"), OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts") };
     const version = Bun.spawnSync([outfile, "--version"], { env, cwd: dir });
     expect(version.stdout.toString()).toBe("oh-sponge 0.1.0 (test-rev)\n");
+    // The guide is the skill, carried inside the program for sessions that have no skill installed.
+    const guide = Bun.spawnSync([outfile, "guide"], { env, cwd: dir });
+    expect(guide.stdout.toString()).toStartWith("# oh-sponge\n");
 
     const child = Bun.spawn([outfile, "serve", "--json"], { env, cwd: dir, stdin: "pipe", stdout: "pipe" });
     const reader = child.stdout.getReader();

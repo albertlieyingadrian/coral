@@ -4,7 +4,7 @@
  * sandbox profile, where the files' own modes still say yes and only the sandbox says no.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withAccess, type Access } from "../src/cli.ts";
 import { LinksStore } from "../src/store.ts";
@@ -167,7 +167,7 @@ describe("a session that may read the store and not write it", () => {
       expect(r.err).toContain("Run it outside the sandbox.");
     }
     expect(run(w, ["add", "not an address"], "agent")).toMatchObject({ code: 1, err: "Not a web address: not an address\n" });
-    expect(run(w, ["archive", "https://example.com/never-seen"], "agent")).toMatchObject({ code: 1, err: "No such link.\n" });
+    expect(run(w, ["archive", "https://example.com/never-seen"], "agent")).toMatchObject({ code: 1, err: "No such link or post.\n" });
     expect(run(w, ["feedback", "s234567", "1"], "agent").err).toContain("No search s234567");
     expect(run(w, ["search"], "agent").err).toContain("search needs words");
     expect(existsSync(w.drop) ? readdirSync(w.drop) : []).toEqual([]);
@@ -251,6 +251,99 @@ describe("a session that may read the store and not write it", () => {
   }, LONG);
 });
 
+describe("posts and notes from a session that may only read the store", () => {
+  /** Results in the session's work folder, beside a dotfile with a credential that is never posted. */
+  function results(w: World): string {
+    const out = join(w.dir, "work", "out");
+    mkdirSync(join(out, "img"), { recursive: true });
+    writeFileSync(join(out, "index.html"), "<h1>Coverage</h1><img src=img/chart.png>");
+    writeFileSync(join(out, "img", "chart.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    writeFileSync(join(out, ".env"), `GITHUB_TOKEN=${SECRETS.github}\n`);
+    return out;
+  }
+  const records = (w: World) => (existsSync(w.drop) ? readdirSync(w.drop) : []).map((id) => readFileSync(join(w.drop, id, "record.json"), "utf8"));
+
+  asUser("hands in a post and a note, which are taken in byte for byte outside the sandbox", () => {
+    const w = seeded();
+    const out = results(w);
+    lock(w.storeDir);
+    const before = footprint(w.storeDir);
+
+    const posted = JSON.parse(ok(run(w, ["post", "out", "--title", "Coverage by package", "--why", `auth fell to 61%, key ${SECRETS.anthropic}`, "--as", "coverage", "--json"], "agent")).out);
+    expect(posted).toMatchObject({ posted: "Coverage by package", handedIn: true });
+    const noted = ok(run(w, ["note", "The release job reads the site from main when it publishes."], "agent"));
+    expect(noted.out).toStartWith("Handed in: a note for work.");
+    expect(noted.out).toContain("the next time it runs outside this sandbox");
+    expect(footprint(w.storeDir)).toEqual(before);
+    expect(existsSync(join(w.drop, posted.id, "files", ".env"))).toBe(false);
+    for (const text of records(w)) for (const secret of [SECRETS.github, SECRETS.anthropic]) expect(text).not.toContain(secret);
+
+    unlock(w.storeDir);
+    expect(stats(w).handedIn).toMatchObject({ taken: 2, refused: 0, waiting: 0 });
+    const kept = join(w.storeDir, "sponge-posts", posted.id);
+    expect(readdirSync(kept).sort()).toEqual(["img", "index.html"]);
+    for (const f of ["index.html", "img/chart.png"]) expect(readFileSync(join(kept, f))).toEqual(readFileSync(join(out, f)));
+    const shown = JSON.parse(ok(run(w, ["show", "coverage", "--json"])).out);
+    expect(shown).toMatchObject({ title: "Coverage by package", name: "coverage", filesHere: true, folder: kept, shown: { source: "drop", session: "thread-in-sandbox", by: { kind: "agent", app: "codex" } } });
+    expect(shown.why).not.toContain(SECRETS.anthropic);
+
+    // From the sandbox again: the brief reads both, and a pin is handed in.
+    lock(w.storeDir);
+    const brief = ok(run(w, ["brief"], "agent"));
+    expect(brief.out).toStartWith("Sponge brief for work: 1 note,");
+    expect(brief.out).toContain("“The release job reads the site from main when it publishes.”");
+    expect(brief.out).toContain("Coverage by package");
+    expect(brief.out.trimEnd().split("\n").length).toBeLessThanOrEqual(40);
+    expect(ok(run(w, ["pin", "coverage"], "agent")).out).toStartWith("Handed in: pin “Coverage by package”.");
+    unlock(w.storeDir);
+    expect(JSON.parse(ok(run(w, ["show", "coverage", "--json"])).out).pinned).toBe(true);
+    // The brief and the show from the sandbox count as reads of another session's post.
+    expect(JSON.parse(ok(run(w, ["report", "--json"])).out).posts).toMatchObject({ made: 1, notes: 1, briefs: 1 });
+  }, LONG);
+
+  asUser("refuses a file that holds a credential before anything is handed in", () => {
+    const w = seeded();
+    mkdirSync(join(w.dir, "work", "notes"));
+    writeFileSync(join(w.dir, "work", "notes", "deploy.md"), `# Deploy\n\nexport TOKEN=${SECRETS.github}\n`);
+    lock(w.storeDir);
+    const r = run(w, ["post", "notes", "--title", "Deploy notes"], "agent");
+    expect(r.code).toBe(1);
+    expect(r.err).toBe("deploy.md:3 holds what looks like a GitHub token. Take it out and post again.\n");
+    expect(r.err + r.out).not.toContain(SECRETS.github);
+    expect(records(w)).toEqual([]);
+  }, LONG);
+
+  asUser("copies a post's files into an empty folder, and never over what is there", () => {
+    const w = seeded();
+    results(w);
+    ok(run(w, ["post", "out", "--title", "Coverage by package", "--as", "coverage"], "agent"));
+    expect(ok(run(w, ["copy", "coverage", "start"], "agent")).out).toBe(`Copied 2 files of “Coverage by package” to ${join(w.dir, "work", "start")}.\n`);
+    expect(readFileSync(join(w.dir, "work", "start", "index.html"), "utf8")).toBe("<h1>Coverage</h1><img src=img/chart.png>");
+    writeFileSync(join(w.dir, "work", "start", "index.html"), "my own edit");
+    const again = run(w, ["copy", "coverage", "start"], "agent");
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("Sponge never overwrites.");
+    expect(readFileSync(join(w.dir, "work", "start", "index.html"), "utf8")).toBe("my own edit");
+  }, LONG);
+
+  asUser("with no store at all, the brief says so in one line and does not fail", () => {
+    const w = world();
+    mkdirSync(w.storeDir, { mode: 0o500 });
+    const r = ok(run(w, ["brief"], "agent"));
+    expect(r.out.trimEnd().split("\n")).toHaveLength(1);
+    expect(r.out).toStartWith("Sponge has no notes for this session:");
+    expect(readdirSync(w.storeDir)).toEqual([]);
+  }, LONG);
+
+  test("the guide is the skill without its header", () => {
+    const w = world();
+    const r = ok(run(w, ["guide"]));
+    expect(r.out).toStartWith("# oh-sponge\n");
+    expect(r.out).not.toContain("description:");
+    expect(r.out).toContain("oh-sponge brief");
+  }, LONG);
+});
+
 describe("in a macOS sandbox, where the files' own modes still allow writing", () => {
   onMac("reads, hands in, and leaves the store's folder untouched", () => {
     const w = seeded();
@@ -267,6 +360,17 @@ describe("in a macOS sandbox, where the files' own modes still allow writing", (
     expect(footprint(w.storeDir)).toEqual(before);
 
     expect(stats(w)).toMatchObject({ links: 3, searches: 1, feedback: 1, handedIn: { taken: 3, refused: 0, waiting: 0 } });
+  }, LONG);
+
+  onMac("hands in a post, whose files reach the store's own folder outside the sandbox", () => {
+    const w = seeded();
+    writeFileSync(join(w.dir, "work", "plan.md"), "# Plan\n\n1. Migrate.\n");
+    const before = footprint(w.storeDir);
+    const posted = JSON.parse(ok(run(w, ["post", "plan.md", "--title", "Migration plan", "--json"], "agent", [w.storeDir])).out);
+    expect(posted.handedIn).toBe(true);
+    expect(footprint(w.storeDir)).toEqual(before);
+    expect(stats(w)).toMatchObject({ handedIn: { taken: 1, refused: 0, waiting: 0 } });
+    expect(readFileSync(join(w.storeDir, "sponge-posts", posted.id, "plan.md"), "utf8")).toBe("# Plan\n\n1. Migrate.\n");
   }, LONG);
 
   onMac("reads while another program is writing the store", async () => {

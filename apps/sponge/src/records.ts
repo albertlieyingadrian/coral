@@ -18,6 +18,7 @@ import { BadRecordError, RECORD_ID, RecordGoneError, dropFolders, dropKey, pendi
 import { stampAt } from "@hraness/coral/hlc";
 import { isAccessError } from "@hraness/coral/sqlite";
 import { SEARCH_ID, SearchIdTakenError, recordFeedback, recordSearch, type Filters, type Verdict, type Who } from "./feedback.ts";
+import { LIMITS, POST_KINDS, POST_MARK_FIELDS, THREAD_ID, type PostFile, type PostInput, type PostKind, type PostMarkField } from "./posts.ts";
 import { VIEWS, type View } from "./search.ts";
 import { MARK_FIELDS, type LinksStore, type MarkField } from "./store.ts";
 import type { Principal, PrincipalKind, Sighting } from "./types.ts";
@@ -79,7 +80,32 @@ export interface FeedbackRecord extends Envelope {
   note?: string;
 }
 
-export type SpongeRecord = SaveRecord | MarkRecord | SearchedRecord | FeedbackRecord;
+/** `oh-sponge post` and `note`. The post's own fields sit apart from the record's. */
+export interface PostRecord extends Envelope {
+  kind: "post";
+  post: Omit<PostInput, "id" | "at" | "by" | "session">;
+}
+
+/** `oh-sponge archive`, `unarchive`, `rename`, `pin` and `unpin` on a post, and opening one. */
+export interface PostMarkRecord extends Envelope {
+  kind: "post-mark";
+  thread: string;
+  field: PostMarkField;
+  value: unknown;
+}
+
+/** A session read posts: `brief`, `show` or `copy`. Counted in the report. */
+export interface UseRecord extends Envelope {
+  kind: "use";
+  what: "brief" | "show" | "copy";
+  scope?: string | null;
+  /** The thread that was shown or copied. */
+  post?: string;
+  /** How many notes and posts a brief printed. */
+  shown?: number;
+}
+
+export type SpongeRecord = SaveRecord | MarkRecord | SearchedRecord | FeedbackRecord | PostRecord | PostMarkRecord | UseRecord;
 
 /** The fields every record starts with, for a command running now. */
 export function newEnvelope(by: Principal, session: string | undefined, project: string | undefined, now: Date = new Date()): Envelope {
@@ -138,6 +164,22 @@ function principal(value: unknown): Principal {
     subagent: v.subagent === true ? true : undefined,
     via: optionalText(v.via, "via", 60),
   };
+}
+
+function fileList(value: unknown): PostFile[] {
+  if (!Array.isArray(value) || value.length > LIMITS.files) return bad("files is not a short list");
+  return value.map((f) => {
+    const v = f as Record<string, unknown> | null;
+    if (!v || typeof v !== "object" || !Number.isSafeInteger(v.bytes) || (v.bytes as number) < 0 || typeof v.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(v.sha256))
+      return bad("bad file list");
+    return { path: text(v.path, "file path", 240), bytes: v.bytes as number, sha256: v.sha256 };
+  });
+}
+
+function scopeOf(value: unknown): string | null {
+  if (value === null) return null;
+  if (value === undefined) return bad("no scope");
+  return text(value, "scope", 2000);
 }
 
 function filters(value: unknown): Filters {
@@ -206,6 +248,38 @@ export function parseRecord(value: unknown, now: Date = new Date()): SpongeRecor
         found: optionalText(v.found, "address", 8000), note: optionalText(v.note, "note", 8000),
       };
     }
+    case "post": {
+      const q = v.post as Record<string, unknown> | null;
+      if (!q || typeof q !== "object") return bad("no post");
+      if (!(POST_KINDS as readonly unknown[]).includes(q.kind)) return bad("unknown post kind");
+      return {
+        ...envelope, kind: "post",
+        post: {
+          kind: q.kind as PostKind, title: text(q.title, "title", 400), why: optionalText(q.why, "why", 2000), url: optionalText(q.url, "address", 8000),
+          body: optionalText(q.body, "note", 8000), name: optionalText(q.name, "name", 60), scope: scopeOf(q.scope), place: optionalText(q.place, "place", 200),
+          folder: optionalText(q.folder, "folder", 2000), files: q.files === undefined || q.files === null ? undefined : fileList(q.files),
+          entry: optionalText(q.entry, "entry", 240), open: q.open === true ? true : undefined, ohSession: optionalText(q.ohSession, "OH session", 200),
+        },
+      };
+    }
+    case "post-mark": {
+      const field = v.field as PostMarkField;
+      if (!(POST_MARK_FIELDS as readonly unknown[]).includes(field)) return bad("unknown mark");
+      const thread = text(v.thread, "post", 16);
+      if (!THREAD_ID.test(thread)) return bad("bad post id");
+      const given = v.value ?? null;
+      if ((field === "archived" || field === "pinned") && typeof given !== "boolean") return bad(`${field} is not true or false`);
+      if (field === "title" && given !== null) text(given, "title", 2000);
+      if (field === "opened" && Number.isNaN(Date.parse(text(given, "opened", 40)))) return bad("opened is not a time");
+      return { ...envelope, kind: "post-mark", thread, field, value: given };
+    }
+    case "use": {
+      if (v.what !== "brief" && v.what !== "show" && v.what !== "copy") return bad("unknown use");
+      const post = optionalText(v.post, "post", 16);
+      if (post !== undefined && !THREAD_ID.test(post)) return bad("bad post id");
+      const shown = v.shown === undefined ? undefined : Number.isSafeInteger(v.shown) && (v.shown as number) >= 0 && (v.shown as number) <= 1000 ? (v.shown as number) : bad("bad count");
+      return { ...envelope, kind: "use", what: v.what, scope: v.scope === undefined ? undefined : scopeOf(v.scope), post, shown };
+    }
     default:
       // A kind this build has not heard of was added later.
       if (typeof v.kind === "string" && /^[a-z][a-z-]{0,39}$/.test(v.kind)) throw new NewerRecordError();
@@ -223,13 +297,16 @@ export type Applied =
   | { kind: "save"; sighting: Sighting | null }
   | { kind: "mark" }
   | { kind: "search"; id: string }
-  | { kind: "feedback"; result: ReturnType<typeof recordFeedback> };
+  | { kind: "feedback"; result: ReturnType<typeof recordFeedback> }
+  | { kind: "post"; created: boolean; thread: string }
+  | { kind: "post-mark"; recorded: boolean }
+  | { kind: "use" };
 
 /**
  * Apply one checked record. `handedIn` is for a record that came through the drop folder: it was
- * made earlier, by a program this one cannot vouch for.
+ * made earlier, by a program this one cannot vouch for. `read` gives a post's files.
  */
-export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false): Applied {
+export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false, read?: (f: PostFile) => Uint8Array): Applied {
   switch (r.kind) {
     case "save": {
       // A sandboxed program can claim anyone wrote the record. A person's own link is kept for
@@ -246,6 +323,20 @@ export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false
       const made = handedIn ? { id: `r${r.id}`, stamp: stampAt(Math.min(Date.parse(r.at), store.now().getTime()), `${store.device.id}~${r.id}`) } : undefined;
       store.mark(r.key, r.field, r.value, made);
       return { kind: "mark" };
+    }
+    case "post": {
+      const by: Principal = handedIn && r.by.kind === "human" ? { kind: "human", via: "relay", app: r.by.app } : r.by;
+      const added = store.posts.add({ ...r.post, folder: r.post.folder ?? r.project, id: r.id, at: r.at, by, session: r.session }, handedIn ? "drop" : "cli", read);
+      return { kind: "post", ...added };
+    }
+    case "post-mark": {
+      if (!store.posts.view(r.thread)) return bad("no such post");
+      const made = handedIn ? { id: `r${r.id}`, stamp: stampAt(Math.min(Date.parse(r.at), store.now().getTime()), `${store.device.id}~${r.id}`) } : undefined;
+      return { kind: "post-mark", recorded: store.posts.mark(r.thread, r.field, r.value, made) };
+    }
+    case "use": {
+      store.posts.recordUse({ id: r.id, at: r.at, what: r.what, by: r.by, session: r.session, scope: r.scope, post: r.post, shown: r.shown });
+      return { kind: "use" };
     }
     case "search": {
       try {
@@ -280,7 +371,7 @@ export interface TakenIn {
 const MAX_WAITING = 5000;
 
 /** Searches before the feedback that names them; then in the order they were made. */
-const ORDER: Record<SpongeRecord["kind"], number> = { search: 0, save: 1, mark: 2, feedback: 3 };
+const ORDER: Record<SpongeRecord["kind"], number> = { search: 0, save: 1, post: 1, mark: 2, "post-mark": 2, feedback: 3, use: 3 };
 
 /**
  * Take in what sandboxed sessions handed in. Cheap when nothing waits: it lists a folder or two.
@@ -300,7 +391,7 @@ export function takeIn(store: LinksStore, folders: string[], options: { limit?: 
   };
   // One pass reads a limited number of records, whatever a sandboxed program left here.
   for (const p of waiting.splice(options.maxWaiting ?? MAX_WAITING)) refuse(p.remove, "too many records waiting");
-  const checked: { record: SpongeRecord; remove: () => void }[] = [];
+  const checked: { record: SpongeRecord; remove: () => void; read: (f: PostFile) => Uint8Array }[] = [];
   for (const p of waiting) {
     if (checked.length >= limit) {
       out.left++;
@@ -309,7 +400,7 @@ export function takeIn(store: LinksStore, folders: string[], options: { limit?: 
     try {
       const record = parseRecord(p.read().record, now);
       if (record.id !== p.id) bad("id does not match its folder");
-      checked.push({ record, remove: p.remove });
+      checked.push({ record, remove: p.remove, read: (f) => p.file(f, LIMITS.fileBytes) });
     } catch (error) {
       if (error instanceof RecordGoneError) continue; // another program took it in first
       if (error instanceof NewerRecordError) out.left++;
@@ -320,11 +411,12 @@ export function takeIn(store: LinksStore, folders: string[], options: { limit?: 
   checked.sort((a, b) => ORDER[a.record.kind] - ORDER[b.record.kind] || a.record.at.localeCompare(b.record.at) || a.record.id.localeCompare(b.record.id));
   for (const c of checked) {
     try {
-      applyRecord(store, c.record, true);
+      applyRecord(store, c.record, true, c.read);
       c.remove();
       out.taken++;
     } catch (error) {
       if (isAccessError(error)) throw error; // this program cannot write the store after all
+      if (error instanceof RecordGoneError) continue; // another program took it in first
       if (error instanceof BadRecordError) refuse(c.remove, error.message);
       else out.left++; // a fault here, not in the record: leave it for a later pass
     }

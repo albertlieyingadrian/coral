@@ -15,9 +15,11 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { Clock } from "@hraness/coral/hlc";
 import { openStore, openStoreToRead, write, type Migration } from "@hraness/coral/sqlite";
 import type { Collector } from "./extract/collect.ts";
+import { PostStore, isPostKey } from "./post-store.ts";
 import { DEFAULT_RETENTION, TIERS, cutoff, expired, expiresAt, tier, type Retention, type Tier } from "./retention.ts";
 import { scrubText } from "./scrub.ts";
 import type { Principal, Relation, SessionInfo, Sighting } from "./types.ts";
@@ -164,6 +166,79 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    up(db) {
+      // Posts and notes (posts.ts), and what sessions read of them. Adds empty tables and changes
+      // nothing else. A post is written once; `threads` is derived from posts and their marks.
+      db.exec(`
+        CREATE TABLE posts (
+          id TEXT PRIMARY KEY,
+          thread TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          at TEXT NOT NULL,
+          title TEXT NOT NULL,
+          why TEXT,
+          url TEXT,
+          body TEXT,
+          name TEXT,
+          scope TEXT,
+          place TEXT,
+          folder TEXT,
+          files TEXT,
+          entry TEXT,
+          bytes INTEGER NOT NULL DEFAULT 0,
+          open INTEGER NOT NULL DEFAULT 0,
+          by_kind TEXT NOT NULL,
+          by_json TEXT NOT NULL,
+          session TEXT,
+          oh_session TEXT,
+          device TEXT NOT NULL,
+          source TEXT NOT NULL,
+          files_here INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX posts_thread ON posts(thread, at, id);
+        CREATE INDEX posts_at ON posts(at);
+        CREATE INDEX posts_scope ON posts(scope, at);
+        CREATE INDEX posts_session ON posts(session, at);
+        CREATE TABLE threads (
+          thread TEXT PRIMARY KEY,
+          latest TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          scope TEXT,
+          name TEXT,
+          versions INTEGER NOT NULL,
+          first_at TEXT NOT NULL,
+          last_at TEXT NOT NULL,
+          archived INTEGER NOT NULL DEFAULT 0,
+          archived_at TEXT,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          title TEXT,
+          opened_at TEXT,
+          first_opened_at TEXT
+        );
+        CREATE INDEX threads_last ON threads(last_at);
+        CREATE INDEX threads_scope ON threads(scope, last_at);
+        CREATE TABLE uses (
+          id TEXT PRIMARY KEY,
+          at TEXT NOT NULL,
+          what TEXT NOT NULL,
+          by_kind TEXT NOT NULL,
+          app TEXT,
+          session TEXT,
+          scope TEXT,
+          post TEXT,
+          shown INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX uses_at ON uses(at);
+        -- Links people sent or saved, by when and where: a brief's links (SENT_HERE_SQL in
+        -- post-commands.ts). The condition must match that query word for word, or SQLite won't use
+        -- the index. It holds every column the query reads, so a brief never reads the table itself,
+        -- which on a cold start would mean thousands of reads across the whole file.
+        CREATE INDEX sightings_people ON sightings(at, key, project, by_kind, relation) WHERE by_kind = 'human' AND relation IN ('sent', 'saved') AND project IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /**
@@ -294,6 +369,8 @@ export interface StoreOptions {
    * writes fails.
    */
   readOnly?: boolean;
+  /** Where posts' files are kept. By default a folder beside the store named after it: `sponge-posts`. */
+  filesDir?: string;
 }
 
 const LATEST = Math.max(...MIGRATIONS.map((m) => m.version));
@@ -313,6 +390,13 @@ export interface PruneResult {
   links: number;
   /** Searches nobody said anything about, once older than the research window (feedback.ts). */
   searches: number;
+  /** Posts that left: archived ones past their time and old notes (post-store.ts). */
+  posts: number;
+  /** Posts whose files left, and how many bytes that freed. */
+  postFiles: number;
+  postBytes: number;
+  /** Records of sessions reading posts, once older than the research window. */
+  uses: number;
 }
 
 /** A full prune runs at most this often from indexing; writes never add what is already expired. */
@@ -333,11 +417,14 @@ export class LinksStore {
   readonly readOnly: boolean;
   /** The schema the store is at: the newest, unless it was opened to read before anyone upgraded it. */
   readonly schema: number;
+  /** Posts and notes, and their files. */
+  readonly posts: PostStore;
 
   constructor(path: string, readonly owner: Owner, options: StoreOptions = {}) {
     this.retention = { ...DEFAULT_RETENTION, ...options.retention };
     this.now = options.now ?? (() => new Date());
     this.readOnly = !!options.readOnly;
+    this.posts = new PostStore(this, options.filesDir ?? (path === ":memory:" ? null : join(dirname(path), `${basename(path).replace(/\.[^.]*$/, "")}-posts`)));
     if (options.readOnly) {
       const opened = openStoreToRead(path, { migrations: MIGRATIONS });
       if (opened.version < OLDEST_READABLE) {
@@ -478,9 +565,13 @@ export class LinksStore {
       const searches = this.db
         .query("DELETE FROM searches WHERE at < ? AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.search = searches.id)")
         .run(cutoff(now, r.researchDays)).changes;
+      const posts = this.posts.prune(now);
       if (!options.dryRun) this.setMeta("pruned_at", now.toISOString());
       this.db.exec(options.dryRun ? "ROLLBACK" : "COMMIT");
-      return { sightings: gone.length, links: before - after, searches };
+      // Files go once the rows that held them are gone: a crash in between leaves folders no row
+      // claims, and the next prune removes those.
+      if (!options.dryRun) this.posts.removeFolders(posts.folders, now);
+      return { sightings: gone.length, links: before - after, searches, posts: posts.posts, postFiles: posts.files, postBytes: posts.bytes, uses: posts.uses };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -677,7 +768,8 @@ export class LinksStore {
       reindexSearch(this.db);
       this.db.exec("DELETE FROM links; DELETE FROM link_state;");
       for (const { key } of this.db.query("SELECT DISTINCT key FROM sightings").all() as { key: string }[]) this.recompute(key);
-      for (const { key } of this.db.query("SELECT DISTINCT key FROM marks").all() as { key: string }[]) this.recomputeState(key);
+      for (const { key } of this.db.query("SELECT DISTINCT key FROM marks").all() as { key: string }[]) if (!isPostKey(key)) this.recomputeState(key);
+      this.posts.rebuildThreads();
       this.setMeta("rules", rulesVersion(this.owner));
     });
   }
@@ -710,7 +802,10 @@ export class LinksStore {
     }));
   }
 
-  stats(): { sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number; searches: number; feedback: number; handedIn: { taken: number; refused: number; lastRefused: string | null } } {
+  stats(): {
+    sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number; searches: number; feedback: number;
+    posts: ReturnType<PostStore["stats"]>; handedIn: { taken: number; refused: number; lastRefused: string | null };
+  } {
     const one = (sql: string) => (this.db.query(sql).get() as { n: number }).n;
     const tiers = Object.fromEntries(TIERS.map((t) => [t, 0])) as Record<Tier, number>;
     for (const r of this.db.query("SELECT tier, count(*) AS n FROM sightings GROUP BY tier").all() as { tier: Tier; n: number }[]) tiers[r.tier] = r.n;
@@ -724,6 +819,7 @@ export class LinksStore {
       marks: one("SELECT count(*) AS n FROM marks"),
       searches: one("SELECT count(*) AS n FROM searches"),
       feedback: one("SELECT count(*) AS n FROM feedback"),
+      posts: this.posts.stats(),
       // Records sessions that could not write the store handed in (records.ts).
       handedIn: { taken: this.counter("handed_in"), refused: this.counter("refused"), lastRefused: this.remark("refused") },
     };
@@ -741,6 +837,13 @@ export class LinksStore {
     for (const r of this.db.query("SELECT * FROM sessions ORDER BY id").iterate() as Iterable<any>) yield JSON.stringify({ t: "session", ...r });
     for (const r of this.db.query("SELECT * FROM searches ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "search", ...r });
     for (const r of this.db.query("SELECT * FROM feedback ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "feedback", ...r });
+    if (!this.posts.available) return;
+    // A post's files stay on this device; another one gets the post without them.
+    for (const r of this.db.query("SELECT * FROM posts ORDER BY at, id").iterate() as Iterable<any>) {
+      const { by_json, by_kind: _k, files_here: _h, source: _s, open, ...rest } = r;
+      yield JSON.stringify({ t: "post", ...rest, by: JSON.parse(by_json), open: !!open });
+    }
+    for (const r of this.db.query("SELECT * FROM uses ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "use", ...r });
   }
 
   /**
@@ -748,13 +851,15 @@ export class LinksStore {
    * repetition do not matter, and an export from before a prune merges to the same rows as one
    * from after it.
    */
-  importLines(lines: Iterable<string>): { sightings: number; marks: number } {
+  importLines(lines: Iterable<string>): { sightings: number; marks: number; posts: number } {
     let sightings = 0;
     let marks = 0;
+    let posts = 0;
     const now = this.now();
     write(this.db, () => {
       const touched = new Set<string>();
       const states = new Set<string>();
+      const threads = new Set<string>();
       for (const line of lines) {
         if (!line.trim()) continue;
         const r = JSON.parse(line);
@@ -772,7 +877,8 @@ export class LinksStore {
           const res = this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)").run(r.id, r.key, r.field, r.value, r.stamp, r.device);
           if (res.changes) {
             marks++;
-            states.add(r.key);
+            if (isPostKey(r.key)) threads.add(r.key.slice("post:".length));
+            else states.add(r.key);
             this.clock.observe(r.stamp);
           }
         } else if (r.t === "session") {
@@ -782,18 +888,35 @@ export class LinksStore {
           const table = r.t === "search" ? "searches" : "feedback";
           const columns = (r.t === "search" ? SEARCH_COLUMNS : FEEDBACK_COLUMNS).filter((c) => r[c] !== undefined);
           this.db.query(`INSERT OR IGNORE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => r[c]));
+        } else if (r.t === "post") {
+          // Posts are written once, so the first copy of an id is the only one. Their files stay
+          // on the device that has them.
+          const columns = POST_COLUMNS.filter((c) => r[c] !== undefined);
+          const res = this.db
+            .query(`INSERT OR IGNORE INTO posts (${columns.join(", ")}, by_kind, by_json, open, source, files_here) VALUES (${columns.map(() => "?").join(", ")}, ?, ?, ?, 'import', 0)`)
+            .run(...columns.map((c) => r[c]), r.by?.kind ?? "agent", JSON.stringify(r.by ?? { kind: "agent" }), r.open ? 1 : 0);
+          if (res.changes) {
+            posts++;
+            threads.add(r.thread);
+          }
+        } else if (r.t === "use") {
+          const columns = USE_COLUMNS.filter((c) => r[c] !== undefined);
+          this.db.query(`INSERT OR IGNORE INTO uses (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => r[c]));
         }
       }
       for (const key of touched) this.recompute(key);
       for (const key of states) this.recomputeState(key);
+      for (const thread of threads) this.posts.recomputeThread(thread);
     });
     this.prune({ now });
-    return { sightings, marks };
+    return { sightings, marks, posts };
   }
 }
 
 const SEARCH_COLUMNS = ["id", "at", "by_kind", "app", "session", "command", "query", "filters", "results"];
 const FEEDBACK_COLUMNS = ["id", "at", "search", "verdict", "keys", "noise", "found", "found_key", "found_seen", "found_rank", "note", "by_kind", "app", "session"];
+const POST_COLUMNS = ["id", "thread", "kind", "at", "title", "why", "url", "body", "name", "scope", "place", "folder", "files", "entry", "bytes", "session", "oh_session", "device"];
+const USE_COLUMNS = ["id", "at", "what", "by_kind", "app", "session", "scope", "post", "shown"];
 
 /**
  * Links in the reading list: anything saved, and what people and agents sent that is not work

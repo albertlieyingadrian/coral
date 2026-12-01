@@ -266,6 +266,89 @@ export interface Report {
   misses: Miss[];
   notes: { at: string; by: string; note: string }[];
   noise: { site: string; count: number }[];
+  posts: PostsReport;
+}
+
+/** What sessions posted for the person and each other, and what came of it (posts.ts). */
+export interface PostsReport {
+  /** Posts for the person: links, pages and files, each version counted. */
+  made: number;
+  /** Sessions that posted for the person. */
+  sessions: number;
+  /** Notes sessions left for each other. */
+  notes: number;
+  /**
+   * Of the posts old enough to tell (posted 7 days ago or more, or opened already), how many the
+   * person opened within 7 days. The open rate is opened / settled.
+   */
+  settled: number;
+  opened: number;
+  /** Posted less than 7 days ago and not opened yet. */
+  tooNew: number;
+  /** Seven-day weeks back from now, newest first. */
+  weeks: { from: string; made: number; settled: number; opened: number }[];
+  briefs: number;
+  briefSessions: number;
+  /** A session showed or copied a post another session made. */
+  crossReads: number;
+  /** Posts' files on this device, against the limit. */
+  fileBytes: number;
+  fileLimit: number;
+}
+
+const WEEK = 7 * 864e5;
+
+function postsReport(store: LinksStore, from: string, now: Date): PostsReport {
+  const empty: PostsReport = { made: 0, sessions: 0, notes: 0, settled: 0, opened: 0, tooNew: 0, weeks: [], briefs: 0, briefSessions: 0, crossReads: 0, fileBytes: 0, fileLimit: store.retention.filesMB * 1e6 };
+  if (!store.posts.available) return empty;
+  const posts = store.db.query("SELECT id, thread, kind, at, session FROM posts WHERE at >= ? ORDER BY at").all(from) as { id: string; thread: string; kind: string; at: string; session: string | null }[];
+  const forPerson = posts.filter((p) => p.kind !== "note");
+  const opens = new Map<string, number[]>();
+  for (const m of store.db.query("SELECT key, value FROM marks WHERE field = 'opened' AND key IN (SELECT 'post:' || thread FROM posts WHERE at >= ?)").all(from) as { key: string; value: string }[]) {
+    const thread = m.key.slice("post:".length);
+    const list = opens.get(thread) ?? [];
+    list.push(Date.parse(JSON.parse(m.value)));
+    opens.set(thread, list);
+  }
+  const weeks = new Map<number, { from: string; made: number; settled: number; opened: number }>();
+  let settled = 0;
+  let opened = 0;
+  for (const p of forPerson) {
+    const at = Date.parse(p.at);
+    const seen = (opens.get(p.thread) ?? []).some((t) => t >= at && t <= at + WEEK);
+    const done = seen || at <= now.getTime() - WEEK;
+    if (done) settled++;
+    if (seen) opened++;
+    const i = Math.floor((now.getTime() - at) / WEEK);
+    const w = weeks.get(i) ?? { from: new Date(now.getTime() - (i + 1) * WEEK).toISOString(), made: 0, settled: 0, opened: 0 };
+    w.made++;
+    if (done) w.settled++;
+    if (seen) w.opened++;
+    weeks.set(i, w);
+  }
+  const briefs = store.db.query("SELECT session FROM uses WHERE what = 'brief' AND at >= ?").all(from) as { session: string | null }[];
+  const crossReads = (
+    store.db
+      .query(
+        `SELECT count(*) AS n FROM uses u WHERE u.what IN ('show', 'copy') AND u.at >= ? AND u.post IS NOT NULL
+           AND EXISTS (SELECT 1 FROM posts p WHERE p.thread = u.post AND p.session IS NOT NULL AND p.session IS NOT coalesce(u.session, ''))`,
+      )
+      .get(from) as { n: number }
+  ).n;
+  return {
+    ...empty,
+    made: forPerson.length,
+    sessions: new Set(forPerson.map((p) => p.session).filter(Boolean)).size,
+    notes: posts.length - forPerson.length,
+    settled,
+    opened,
+    tooNew: forPerson.length - settled,
+    weeks: [...weeks.entries()].sort((a, b) => a[0] - b[0]).map(([, w]) => w),
+    briefs: briefs.length,
+    briefSessions: new Set(briefs.map((b) => b.session).filter(Boolean)).size,
+    crossReads,
+    fileBytes: store.posts.stats().fileBytes,
+  };
 }
 
 const APPS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
@@ -389,6 +472,7 @@ export function report(store: LinksStore, options: ReportOptions): Report {
       .slice(0, 10)
       .map((f) => ({ at: f.at, by: who(f.by_kind, f.app), note: f.note! })),
     noise: [...noise.entries()].map(([site, count]) => ({ site, count })).sort((a, b) => b.count - a.count).slice(0, 8),
+    posts: postsReport(store, from, now),
   };
 }
 
@@ -447,6 +531,19 @@ export function formatReport(r: Report): string {
   out.push("");
   const size = r.bytes === null ? "" : ` Store: ${mb(r.bytes)} of ${mb(TRIAL.maxBytes)}.`;
   out.push(`Finds: ${r.finds} (the trial needs ${TRIAL.finds}).${size}`);
+  const po = r.posts;
+  out.push("");
+  if (!po.made && !po.notes && !po.briefs) out.push("No session has posted, left a note or run a brief yet.");
+  else {
+    const rate = po.settled ? ` You opened ${po.opened} of the ${po.settled} old enough to tell (${Math.round((100 * po.opened) / po.settled)}%)${po.tooNew ? `; ${po.tooNew} ${po.tooNew === 1 ? "is" : "are"} too new` : ""}.` : po.made ? ` All ${po.made === 1 ? "of it is" : "are"} too new to tell whether you opened ${po.made === 1 ? "it" : "them"} within a week.` : "";
+    out.push(`Posts: ${po.made} for you from ${plural(po.sessions, "session")}, and ${plural(po.notes, "note")} for other sessions.${rate}`);
+    if (po.weeks.length > 1)
+      for (const w of po.weeks) out.push(`- week from ${dateText(w.from)}: ${plural(w.made, "post")}${w.settled ? `, ${w.opened} of ${w.settled} opened within a week` : ""}`);
+    out.push(
+      `Briefs: ${po.briefs} in ${plural(po.briefSessions, "session")}. ${po.crossReads ? `Sessions read another session's post ${times(po.crossReads)}.` : "No session has read another session's post yet."}`,
+    );
+  }
+  if (po.fileBytes) out.push(`Posts' files: ${mb(po.fileBytes)} of ${mb(po.fileLimit)}.`);
   if (r.misses.length) {
     out.push("", "Misses, newest first:");
     for (const m of r.misses) {

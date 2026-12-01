@@ -12,7 +12,11 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.ts";
 import { SEARCH_ID, TRIAL, formatReport, getSearch, localMidnight, newSearchId, recordSearch, report, type Verdict, type Who } from "./feedback.ts";
+import { ago, when } from "./format.ts";
 import { indexTranscripts } from "./indexer.ts";
+import * as posts from "./post-commands.ts";
+import { FilesRefusedError } from "./post-store.ts";
+import { PostError, type GatheredFile } from "./posts.ts";
 import { applyRecord, newEnvelope, spongeDropFolders, takeIn, waitingCount, waitingSearch, type Applied, type SpongeRecord } from "./records.ts";
 import { scrubText } from "./scrub.ts";
 import { count, list, search, snippet, terms, VIEWS, type Hit, type Query, type View } from "./search.ts";
@@ -21,6 +25,7 @@ import type { Principal } from "./types.ts";
 import { canonicalize } from "./url.ts";
 
 import pkg from "../package.json" with { type: "json" };
+import skill from "../SKILL.md" with { type: "text" };
 
 /** Set by the compile step (src/build.ts) to the commit it was built from. */
 declare const SPONGE_REVISION: string | undefined;
@@ -28,15 +33,34 @@ export const VERSION = `${pkg.version}${typeof SPONGE_REVISION === "string" ? ` 
 
 export const DB_PATH = process.env.OH_SPONGE_DB ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "oh", "sponge", "sponge.sqlite");
 
-const HELP = `oh-sponge — one reading list for every session on this Mac: the links people
-and agents sent, opened and saved, with who, when and what was said around them.
+const HELP = `oh-sponge: what the sessions on this Mac share with the person and with each other:
+pages and files agents made for the person, notes sessions leave for the next one, and every
+link people and agents sent, opened and saved, with who, when and what was said around them.
 
+Before unfamiliar work in a repository:
+  oh-sponge brief               Notes, links the person sent and recent posts for this repository
+
+Show the person something, or tell later sessions something:
+  oh-sponge post FILE…|FOLDER|URL|- --title TEXT --why TEXT
+                                Put files, a page you serve or a link in the person's Sponge
+      --as NAME                 Keep one post current: posting to the name again adds a version
+      --type md|html|txt|csv|json|svg   What - (standard input) holds
+      --open                    Show it at once (only when the person asked to see it)
+  oh-sponge note TEXT           Leave a fact for later sessions in this repository   [--global]
+  oh-sponge posts [WORDS]       Posts, newest first   [--repo] [--notes] [--since 7d] [--all]
+  oh-sponge show NAME|ID        One post: why, from where, its files' paths and other versions
+  oh-sponge copy NAME|ID DIR    Copy a post's files into an empty folder, to start from them
+  oh-sponge pin|unpin|archive|unarchive NAME|ID     oh-sponge rename NAME|ID TITLE
+  oh-sponge guide               What to post, what to keep out, and how to read notes
+
+Links:
   oh-sponge search WORDS…       Find links by title, address or the conversation around them
   oh-sponge recent              The reading list, newest first
   oh-sponge show URL            Who sent or opened one link, when, and what was said
   oh-sponge add URL             Save a link   [--note TEXT] [--title TEXT] [--by human]
   oh-sponge archive URL         Take a link off the reading list (unarchive URL puts it back)
   oh-sponge rename URL TITLE    Give a link a better title
+
   oh-sponge index               Read new transcript lines now   [--all] [--rebuild-derived]
   oh-sponge serve               Start the reading-list page on 127.0.0.1   [--port N] [--json]
   oh-sponge prune               Drop what the retention rules no longer keep   [--dry-run]
@@ -60,16 +84,19 @@ Filters for search and recent:
 
 search and recent read new transcript lines first (up to about 2 seconds); --no-index skips that.
 
-In a sandbox that may not write Sponge's store, search, recent, show, stats, report and export
-still read it, and add, archive, unarchive, rename and feedback are handed in through a temporary
-folder: Sponge applies them the next time it runs outside the sandbox. index, prune, import and
-serve need to run outside it.
+In a sandbox that may not write Sponge's store, brief, search, recent, posts, show, copy, stats,
+report, export and guide still read it, and post, note, add, archive, unarchive, rename, pin,
+unpin and feedback are handed in through a temporary folder: Sponge applies them the next time it
+runs outside the sandbox. index, prune, import and serve need to run outside it.
 
 What is kept (change the days under "retention" in ~/.config/oh/sponge.json):
-  for good   anything saved, what you sent, and what agents sent you
+  for good   anything saved, what you sent, and what agents sent you; posts' titles and reasons
+  90 days    notes, unless pinned
+  30 days    everything else agents mentioned or opened, and what subagents found; archived
+             posts; a post's files after it was last opened (pinned ones stay), up to 500 MB
   14 days    your own work and other noise: your PRs, CI, previews, dashboards, your sites,
              local servers, even when you sent them (save one to keep it)
-  30 days    everything else agents mentioned or opened, and what subagents found
+  7 days     the files of a post's earlier versions
 `;
 
 function since(value: string | undefined): string | undefined {
@@ -82,22 +109,9 @@ function since(value: string | undefined): string | undefined {
   return new Date(t).toISOString();
 }
 
-export function ago(iso: string, now = Date.now()): string {
-  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
-  if (s < 90) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  if (s < 86400 * 30) return `${Math.round(s / 86400)}d ago`;
-  return iso.slice(0, 10);
-}
 
 const VERB = { sent: "sent", visited: "opened", mentioned: "mentioned", saved: "saved" } as const;
 
-/** "16d ago (Nov 14, 10:21)": relative for reading, and exact so two times on one day can be told apart. */
-export function when(iso: string, now = Date.now()): string {
-  const d = new Date(iso);
-  return `${ago(iso, now)} (${d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })})`;
-}
 
 /** Who is running this command: the person at a terminal, or an agent in a session. */
 export function caller(env = process.env): { by: Principal; session?: string } {
@@ -176,8 +190,9 @@ function openAccess(readOnly = false): Access {
   }
 }
 
-/** SQLite found, at the first write, that this session may not change the store. */
+/** SQLite, or the folder posts' files go in, found at the first write that this session may not change the store. */
 function refusedWrite(error: unknown): boolean {
+  if (error instanceof FilesRefusedError) return true;
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" && code.startsWith("SQLITE_READONLY");
 }
@@ -204,7 +219,7 @@ export async function withAccess<T>(open: (readOnly: boolean) => Access, body: (
   }
 }
 
-const HANDED_IN = "This session may not write Sponge's store, so Sponge applies it the next time it runs outside this sandbox.";
+const HANDED_IN = posts.HANDED_IN;
 
 /** This session may write neither the store nor any folder a record could wait in. */
 class NowhereToWriteError extends Error {
@@ -243,10 +258,17 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     return newEnvelope(c.by, c.session, process.cwd());
   };
   /** Apply a record here, or hand it in when this session may not write the store. Null means handed in. */
-  const commit = (record: SpongeRecord): Applied | null => {
-    if (access.writable && access.store) return applyRecord(access.store, record);
+  const commit = (record: SpongeRecord, files: GatheredFile[] = []): Applied | null => {
+    if (access.writable && access.store) {
+      const data = new Map(files.map((f) => [f.path, f.data]));
+      return applyRecord(access.store, record, false, (f) => {
+        const bytes = data.get(f.path);
+        if (!bytes) throw new PostError(`${f.path} is missing.`);
+        return bytes;
+      });
+    }
     try {
-      putRecord(access.folders, record.id, record);
+      putRecord(access.folders, record.id, record, files.map((f) => ({ path: f.path, data: f.data })));
     } catch (error) {
       if (!(error instanceof DropUnavailableError)) throw error;
       throw new NowhereToWriteError();
@@ -264,6 +286,17 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     }
   }
 
+  const ctx: posts.PostContext = {
+    store: access.store, unreadable: access.unreadable, writable: access.writable,
+    get owner() {
+      return loadConfig().owner;
+    },
+    cwd: process.cwd(), env: process.env, now: () => new Date(), flag, option, envelope, commit, readStdin,
+    print: (text) => console.log(text),
+    warn: (text) => console.error(text),
+  };
+  const ref = rest[0];
+
   const q: Query = {
     by: values.by === "human" || values.by === "agent" || values.by === "automation" ? values.by : undefined,
     view: option("view") && (VIEWS as readonly string[]).includes(option("view")!) ? (option("view") as View) : undefined,
@@ -275,6 +308,22 @@ async function run(access: Access, command: string, rest: string[], values: Valu
   if (option("view") && !q.view) throw new Error(`--view takes ${VIEWS.join(", ")}`);
   if (values.by && !q.by) throw new Error("--by takes human, agent or automation");
   switch (command) {
+    case "post":
+      return await posts.post(ctx, rest);
+    case "note":
+      return posts.note(ctx, rest);
+    case "brief":
+      return posts.brief(ctx);
+    case "posts":
+      return posts.list(ctx, rest, q.since);
+    case "copy":
+      return posts.copy(ctx, rest[0], rest[1]);
+    case "pin":
+    case "unpin":
+      return posts.markPost(ctx, command, ref, rest.slice(1));
+    case "guide":
+      console.log(skill.replace(/^---\n[\s\S]*?\n---\n+/, ""));
+      return 0;
     case "search":
     case "recent": {
       const store = reading();
@@ -329,8 +378,9 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     }
     case "show": {
       const store = reading();
+      if (posts.isPost(store, ref, ctx.cwd)) return posts.show(ctx, ref);
       const link = rest[0] ? store.resolve(rest[0]) : null;
-      if (!link) throw new Error("No such link. Give its address as search shows it.");
+      if (!link) throw new Error("No such link or post. Give a link's address as search shows it, or a post's name or id as posts shows it.");
       const sightings = store.sightingsOf(link.key);
       const keptUntil = store.keptUntil(link.key);
       if (flag("json")) {
@@ -379,8 +429,9 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     case "archive":
     case "unarchive":
     case "rename": {
+      if (posts.isPost(access.store, ref, ctx.cwd)) return posts.markPost(ctx, command, ref, rest.slice(1));
       const link = rest[0] ? reading().resolve(rest[0]) : null;
-      if (!link) throw new Error("No such link.");
+      if (!link) throw new Error("No such link or post.");
       const title = command === "rename" ? rest.slice(1).join(" ").trim() : "";
       if (command === "rename" && !title) throw new Error("rename needs a title");
       const applied = commit(
@@ -485,7 +536,12 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     case "prune": {
       const r = writing().prune({ dryRun: flag("dry-run") });
       if (flag("json")) console.log(JSON.stringify(r));
-      else console.log(`${flag("dry-run") ? "Would drop" : "Dropped"} ${r.sightings} sightings and ${r.searches} old searches nobody judged; ${r.links} links ${flag("dry-run") ? "would leave" : "left"} the store.`);
+      else {
+        const dry = flag("dry-run");
+        console.log(`${dry ? "Would drop" : "Dropped"} ${r.sightings} sightings and ${r.searches} old searches nobody judged; ${r.links} links ${dry ? "would leave" : "left"} the store.`);
+        if (r.posts || r.postFiles)
+          console.log(`${dry ? "Would remove" : "Removed"} ${r.posts} posts and notes, and the files of ${r.postFiles} posts (${(r.postBytes / 1e6).toFixed(1)} MB).`);
+      }
       return 0;
     }
     case "export": {
@@ -501,7 +557,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       const lines: string[] = [];
       for await (const line of createInterface({ input: createReadStream(rest[0]) })) lines.push(line);
       const r = store.importLines(lines);
-      console.log(`Added ${r.sightings} sightings and ${r.marks} marks.`);
+      console.log(`Added ${r.sightings} sightings, ${r.marks} marks and ${r.posts} posts. Posts' files are not part of an export.`);
       return 0;
     }
     case "serve": {
@@ -541,6 +597,8 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
       limit: { type: "string" }, json: { type: "boolean" }, "no-index": { type: "boolean" }, note: { type: "string" }, title: { type: "string" },
       port: { type: "string" }, all: { type: "boolean" }, "rebuild-derived": { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" }, quiet: { type: "boolean", short: "q" },
       found: { type: "string" }, noise: { type: "string" }, version: { type: "boolean" },
+      why: { type: "string" }, as: { type: "string" }, open: { type: "boolean" }, type: { type: "string" }, global: { type: "boolean" },
+      repo: { type: "boolean" }, notes: { type: "boolean" },
     },
   });
   const [command, ...rest] = positionals;
@@ -558,6 +616,18 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
+}
+
+/** Standard input, refused past `maxBytes`. */
+async function readStdin(maxBytes: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const chunk of process.stdin as AsyncIterable<Uint8Array>) {
+    bytes += chunk.byteLength;
+    if (bytes > maxBytes) throw new PostError(`Standard input is over ${maxBytes / 1e6} MB, the most one file may hold.`);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 if (import.meta.main) process.exit(await main());

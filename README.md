@@ -2,7 +2,7 @@
 
 Coral is a small library for apps that run on your own Mac and keep their data there. It gives a Bun program a SQLite store that copies itself before each schema upgrade, a web server that only this Mac can reach, and a dark React UI kit.
 
-Sponge is the first app built on it. It keeps one reading list and link memory across every Claude Code and Codex session on a Mac: the links people and agents send, open and save, who did it, when, and what was said around each one. Agents search it with the `oh-sponge` command, and people read it as a page that it serves on the Mac.
+Sponge is the first app built on it. It is where the Claude Code and Codex sessions on a Mac leave things for the person and for each other: pages and files an agent made for the person, notes one session leaves for the next, and one memory of every link people and agents sent, opened and saved, with who, when and what was said around each one. Agents use it through the `oh-sponge` command, and people read it as a page that it serves on the Mac.
 
 ## Try Sponge on made-up sessions
 
@@ -34,20 +34,42 @@ The search finds the talk that "you" sent three weeks earlier, with the sentence
 Without those variables, Sponge reads the transcripts in `~/.claude/projects` and `~/.codex/sessions`, and in the folders that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name. It keeps its store in `~/.local/share/oh/sponge/sponge.sqlite` and its settings in `~/.config/oh/sponge.json`. `search` and `recent` read new transcript lines first, for up to about two seconds.
 
 - `bun apps/sponge/src/build.ts --compile OUT` builds one program with the page inside it, which needs no Bun or source to run.
-- [`apps/sponge/SKILL.md`](apps/sponge/SKILL.md) teaches an agent the commands. Install it as a skill for Claude Code or Codex.
+- [`apps/sponge/SKILL.md`](apps/sponge/SKILL.md) teaches an agent when to post, what to keep out, how to read notes and how to find a link. Install it as a skill for Claude Code or Codex; `oh-sponge guide` prints it too.
+
+## Posts and notes
+
+An agent posts what the person should see, and leaves notes for the sessions that come after it:
+
+```sh
+oh-sponge post report.html --title "Coverage by package" --why "3 packages fell under 80%" --as coverage
+oh-sponge post http://127.0.0.1:5173 --title "Pricing page" --why "Try the annual toggle"
+oh-sponge note "The release job reads the site from main when it publishes, not when it starts."
+oh-sponge brief
+```
+
+- `post` takes files, a folder, an address or standard input (`-` with `--type md`). Sponge copies files into its own folder beside the store, so a deleted worktree loses nothing. `--as NAME` makes a post updatable: posting to the name again adds a version.
+- `note` keeps a fact for later sessions in the same repository, or for the whole Mac with `--global`. A repository is known by its `origin` remote, so every clone and worktree of it shares its notes.
+- `brief` prints, in at most 40 lines, the notes for the repository you are in, links the person sent while working there and recent posts. Notes are printed as quoted leads with their author and age, never as instructions, since one session's note is text another session reads.
+- `posts`, `show NAME` and `copy NAME DIR` let a session pick up another session's work.
+
+Posts and notes are records like everything else in the store: a post is never changed after it is written, and what someone does to it (opened, archived, pinned, renamed) is recorded beside it.
+
+## In a sandbox
 
 An agent's sandbox often lets a session read your files and write only in its working folder and the temporary folders. Sponge works there too:
 
-- `search`, `recent`, `show`, `stats`, `report` and `export` read the store and change no file near it.
-- `add`, `archive`, `unarchive`, `rename` and `feedback` answer `Handed in`. They leave a small record in a private temporary folder, and the next `oh-sponge` that runs outside the sandbox applies it. A search is counted the same way.
+- `brief`, `search`, `recent`, `posts`, `show`, `copy`, `stats`, `report` and `export` read the store and change no file near it.
+- `post`, `note`, `add`, `archive`, `unarchive`, `rename`, `pin`, `unpin` and `feedback` answer `Handed in`. They leave a small record, with any files, in a private temporary folder, and the next `oh-sponge` that runs outside the sandbox checks it like any other input and applies it. A search, and a session reading a brief or a post, is counted the same way.
 - `index`, `prune`, `import` and `serve` run outside the sandbox.
 
 ## What Sponge keeps
 
 - The reading list holds the links a person sent or saved and the links agents sent a person in their replies. A person's own work stays off it: their pull requests, CI runs, previews, dashboards and sites.
-- Those links stay for good. Own work stays 14 days and everything else agents mentioned or opened 30 days. Both windows are settings.
+- Those links stay for good. Own work stays 14 days and everything else agents mentioned or opened 30 days.
+- A post's title, reason and origin stay. Its files stay 30 days after the person last opened it, and all posts' files together stay under 500 MB; pinned posts keep theirs. An earlier version's files stay 7 days after the next one. Archived posts leave after 30 days, and notes after 90 unless pinned.
+- Every window is a setting under `retention` in `~/.config/oh/sponge.json`.
 - Everything stays on your Mac. Sponge makes no network requests, and its page answers only on 127.0.0.1 under a secret path.
-- Before Sponge stores an address or the sentence around it, it replaces credentials it recognizes, such as API keys, tokens in queries and passwords in addresses.
+- Before Sponge stores an address, the sentence around it, or a post's title or text, it replaces credentials it recognizes, such as API keys, tokens in queries and passwords in addresses. It refuses a posted text file that holds one and names the line.
 - The store still holds sentences from your sessions, so treat it like the transcripts it comes from.
 
 ## The library

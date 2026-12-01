@@ -181,3 +181,21 @@ export function writeFixture(dir: string, files: FixtureFiles = fixtureFiles()):
 }
 
 export const roots = rootsIn;
+
+/** A repository's folder as Git leaves it, without running git: `.git/config` with these remotes. */
+export function gitRepo(dir: string, remotes: Record<string, string> = {}): string {
+  mkdirSync(join(dir, ".git"), { recursive: true });
+  const sections = Object.entries(remotes).map(([name, url]) => `[remote "${name}"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/${name}/*\n`);
+  writeFileSync(join(dir, ".git", "config"), `[core]\n\tbare = false\n${sections.join("")}`);
+  return dir;
+}
+
+/** A worktree of the repository at `main`, as `git worktree add` leaves it. */
+export function gitWorktree(main: string, dir: string, name = "wt"): string {
+  const gitDir = join(main, ".git", "worktrees", name);
+  mkdirSync(gitDir, { recursive: true });
+  writeFileSync(join(gitDir, "commondir"), "../..\n");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, ".git"), `gitdir: ${gitDir}\n`);
+  return dir;
+}
