@@ -153,12 +153,16 @@ The panel has one tab. The tab strip, with app × device tabs, waits until there
 
 ## Bundling
 
-Oh.app carries `oh-sponge` as a helper, next to the Router helpers, and the skill in its resources:
+Oh.app carries `oh-sponge` in `Contents/Helpers`, next to the Router helpers (hraness/oh-app #460):
 
 - `bun build --compile` makes one arm64 program from the CLI with the built page inside it, served from memory: 64 MB, 24 MB compressed. `bun apps/sponge/src/build.ts --compile OUT` does both steps; `oh-sponge --version` prints the version and commit.
-- Oh.app pins the coral commit and the program's hash, as it does for the Router, and signs the program with the hardened runtime.
-- **Entitlement:** the program needs `com.apple.security.cs.allow-jit` and nothing else. Measured with an ad-hoc hardened signature: it runs without the entitlement, but JavaScriptCore falls back to its interpreter and a CPU-bound check took 28.5 s instead of 3.6 s. With it, 3.7 s. The Router helpers are Rust and need none.
-- The panel runs the bundled program and falls back to an `oh-sponge` on the PATH only when the app has none.
+- **Reproducible.** The same coral commit, Bun release and output name give the same bytes. Bun signs its output itself instead of calling `codesign` (the signature's identifier is the file name, so the output must be called `oh-sponge`), so the Mac's tools don't enter into it. Built from a fresh GitHub fetch with Bun 1.3.14 downloaded from its release, an empty package cache and no package install scripts, e3baec1 gives exactly the bytes that run the trial on the owner's Mac.
+- So Oh.app pins more than the Router does: the coral commit and tree, the Bun release archive's SHA-256 and the program's SHA-256 (`config/bundled-sponge.json`). `scripts/resolve-bundled-sponge.py` takes a staged copy, the cache or a build, and refuses any bytes but the pinned ones. The release workflow builds it before any signing secret exists, from a checkout made with a read-only deploy key of coral, as for the Router. Making coral public would remove the key.
+- **Entitlement:** the program needs `com.apple.security.cs.allow-jit` and nothing else. Measured with an ad-hoc hardened signature: it runs without the entitlement, but JavaScriptCore falls back to its interpreter and a CPU-bound check took 28.5 s instead of 3.6 s. With it, 3.7 s. The release signs it with that entitlement alone and checks that, and the download qualifier runs `oh-sponge --version` from the notarized archive offline. The Router helpers are Rust and need none.
+- `strip` is skipped: Bun's release build has no symbols to remove.
+- The panel runs the program the `sponge.command` setting names, when set (a build from source), else the bundled one, else an `oh-sponge` in `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
+- **Size.** OH's download is 27 MB, and Sparkle updates download the whole archive (no deltas), so every update grows by about 24 MB to about 51 MB, whether or not the panel is on.
+- The skill isn't bundled yet. During the trial it is installed by hand on the owner's Mac; Oh.app can install it the way it installs the `oh` skill once Sponge stays.
 
 ## Coral
 
