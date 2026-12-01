@@ -1,16 +1,20 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { compile } from "../src/build.ts";
 import { tempDir } from "./fixture.ts";
 
+const ROOT = join(import.meta.dir, "..", "..", "..");
 const dir = tempDir("sponge-compile-");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("a compiled oh-sponge", () => {
   test("runs on its own and serves the page it carries", async () => {
-    const { outfile, revision } = await compile(join(dir, "oh-sponge"), { revision: "test-rev" });
-    expect(revision).toBe("test-rev");
+    // The command OH's release runs, in a process of its own. Inside `bun test`, Bun 1.3.14's
+    // Bun.build run from this folder can't resolve React from packages/coral, though the same
+    // build works in its own process.
+    const outfile = join(dir, "oh-sponge");
+    const build = Bun.spawnSync([process.execPath, "apps/sponge/src/build.ts", "--compile", outfile, "--revision", "test-rev"], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+    if (build.exitCode !== 0) throw new Error(`build.ts --compile failed:\n${build.stderr.toString()}`);
     mkdirSync(join(dir, "home"));
     mkdirSync(join(dir, "transcripts"));
     // No Bun on PATH and no source next to it: only what the program carries.
