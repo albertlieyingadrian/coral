@@ -6,7 +6,7 @@
 
 # Coral agent notes
 
-[README.md](README.md) has the commands. [docs/rfc/0001-sponge.md](docs/rfc/0001-sponge.md) sets out Sponge's design and the decisions behind it, and [docs/evidence/README.md](docs/evidence/README.md) the measurements.
+[README.md](README.md) has the commands. [docs/rfc/0001-sponge.md](docs/rfc/0001-sponge.md) sets out Sponge's design and the decisions behind it, [docs/rfc/0002-panel-and-apps.md](docs/rfc/0002-panel-and-apps.md) proposes posts, notes, the tabbed panel and apps, and [docs/evidence/README.md](docs/evidence/README.md) the measurements.
 
 ## Layout
 

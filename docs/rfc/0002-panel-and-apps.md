@@ -1,0 +1,257 @@
+# RFC 0002: The panel as the agents' channel, and Coral as the framework for local apps
+
+Status: proposed 2026-12-01, on day 2 of the Sponge trial. The owner asked for this design and for it to be built out.
+
+**In one line:** an agent gets one command to put something in front of the person and to leave context for other sessions. The person gets a short list of what is new, with a count while the panel is hidden. The panel becomes a tab strip for documents, local previews and apps, all run by the one program OH already carries.
+
+[RFC 0001](0001-sponge.md) describes Sponge as it is today. This one builds on it and changes none of its records.
+
+## What the audit found
+
+The sources are the trial's own report on day 2, the code here and in Oh.app, and three experiments with made-up data. The numbers are in [`docs/evidence/panel-audit.json`](../evidence/panel-audit.json).
+
+**Collecting works, and nothing else is used yet.**
+
+- The store holds 18,017 sightings of 10,048 links from 778 sessions, with no step from anyone.
+- Agents ran 0 searches and left 0 answers. The person set 0 marks. The reading list is 1,123 links, newest first.
+- The skill is installed, and no session has run the command. Its description waits for the person to ask for a link from an earlier session, and that request is rare.
+
+**Agents already make things for the person to look at, with nowhere to put them.** In 60 days of transcripts they started a local server 1,320 times in 104 sessions, took 438 screenshots in 115, wrote 167 HTML files in 44 and published 59 pages in 12. Each one reaches the person as a path or an address in a reply and scrolls away.
+
+**Most sessions cannot write the store.** Codex ran 551 of the 756 active sessions, and it runs commands in a sandbox that reads everywhere and writes only in the working folder and the temporary folders. Measured with `codex sandbox`:
+
+- `oh-sponge add` and `oh-sponge search` both fail before they read anything, because opening the store sets its folder's permissions.
+- A read-only open that skips that step works, with or without another program writing.
+- The Router's socket and every 127.0.0.1 port are unreachable.
+- The per-user temporary folder is writable.
+
+So a Codex session reaches Sponge only after it asks for, and gets, approval to leave the sandbox.
+
+**The panel knows one app.** Oh.app starts one program, keeps one web view and has one switch. An agent cannot show a page, and nothing tells the person that something arrived while the panel was hidden.
+
+**The framework is three small modules.** `packages/coral` has the store opener, the clock and `serveLocal` in 263 lines, plus design tokens and a few React parts. The build, the program's lifetime, indexing, page refresh and the caller's identity all live inside Sponge. Each further compiled app would carry its own 64 MB runtime.
+
+**It polls.** The server lists about 5,000 transcript files every 20 seconds, and the page asks for its list every 30.
+
+What holds up and stays: sightings as immutable records, marks as last-writer-wins records, the retention tiers, the loopback server under a secret path, and the store's upgrade rules.
+
+## Where a message goes
+
+OH has four ways for an agent to reach the person. Three needs have none.
+
+| The agent wants to | Channel |
+|---|---|
+| tell the story of the work | chat |
+| stop and ask | `oh-router work ask`, which shows as Needs you |
+| interrupt | `oh-router notify` |
+| show where it stands | `oh-router ui set-status`, `set-progress`, `set-pr` |
+| hand over something to look at, now or later | missing: **a post** |
+| keep something open while it changes | missing: **a tab** |
+| tell other sessions something | missing: **a note** |
+
+The rule agents get: one line in chat, the thing itself in the panel. Post it when the person will want to see it again, or when it is better seen than read.
+
+## Posts
+
+A **post** is something said on purpose. One session puts a thing in front of the person, or leaves a note for other sessions. Sightings stay the record of what was seen, and posts sit beside them in the same store.
+
+A post has a title, a reason, its author (app, model, session, OH session, working folder, repository) and one of four kinds:
+
+| Kind | Points at | Opens as |
+|---|---|---|
+| link | a web address | the default browser |
+| page | an address on this Mac, such as a dev server | a tab that loads the address |
+| file | files the agent made: HTML, Markdown, SVG, images, PDF, CSV, JSON, text, or a folder of them | a tab that shows Sponge's copy |
+| note | text for other sessions | a row in Notes |
+
+```sh
+oh-sponge post report.html --title "Coverage by package" --why "3 packages fell under 80%"
+oh-sponge post http://127.0.0.1:5173 --title "Pricing page" --as pricing --open
+oh-sponge post before.png after.png --title "Settings sheet, before and after"
+oh-sponge post - --type md --title "Migration plan" < plan.md
+oh-sponge note "The release job reads the site from main when it publishes, not when it starts."
+```
+
+- **Files are copied** into the store's folder when posted. Agents write in worktrees and temporary folders that are deleted within days, so a reference would rot.
+- **A name makes a post updatable.** `--as coverage` names the post within its repository. Posting to that name again adds a version; the list shows the newest and an open tab reloads. Earlier versions keep their files for 7 days.
+- **Posts are immutable records**, like sightings, and two devices' posts merge as a union. What the person does to a post (opened, archived, pinned, renamed) is a mark.
+- **Retention.** Post rows are small and stay. Archived posts leave after 30 days, and notes after 90 unless pinned. Files leave 30 days after they were last opened (or posted, when never opened) unless pinned, and all posts' files together stay under 500 MB, least recently opened first. A post whose files are gone keeps its title, reason and origin.
+- **Limits.** 10 MB a file; 25 MB and 200 files a post; 120 characters a title. Text goes through the same credential scrubbing as sightings. A text file that holds a credential is refused, with the line that holds it.
+
+### Writing from a sandbox
+
+Every write takes one of two roads, and the command picks:
+
+1. **Direct**, when the session can open the store for writing.
+2. **The drop folder**, when it cannot. The command writes the record, with any files, as one folder in the per-user temporary folder and renames it into place. The next `oh-sponge` that opens the store for writing takes the drop folder in: it checks each record against the same limits and scrubbing, applies it once (the record carries its id) and deletes the folder.
+
+Reads from a sandbox open the store read-only and never create or change a file. A search made that way is recorded through the drop folder, so the trial counts it. In Codex's read-only mode nothing is writable; the command then says which approval the agent needs.
+
+The drop folder is also the boundary. A sandboxed session can hand in a record and cannot touch the store's file. macOS clears temporary files it has not seen used for three days, so a record waits at most that long; while OH runs, it is taken in within a second.
+
+## What the person sees
+
+The panel opens on **For you**, a list short enough to read:
+
+1. **Posted to you:** posts for the person from the last 14 days that are not archived, newest first, each with its reason and where it came from. Posts from the session selected in OH come first.
+2. **From you:** links the person sent or saved in the last 30 days and has not opened. On the owner's store that is 33, 5 of them from the last week.
+3. **Keeps coming up:** links agents sent the person in three or more sessions within 14 days that the person has not opened. On the owner's store that is 2; at two sessions it would be 20.
+
+The reading list and the other views stay as they are. A Notes view shows what sessions told each other, and the person can add and delete notes there.
+
+- **New.** A post is new until the person has looked at For you after it arrived. While the panel is hidden and something is new, OH shows a small count at the bottom of the session column, and clicking it opens the panel. With nothing new, nothing shows.
+- **Opened** is recorded per post, when its tab or address opens.
+- **Answering.** Each post names the session that made it. Clicking the name selects that session in OH, and the reply is an ordinary message there. The panel has no second place to type to an agent.
+- **Volume.** In one week agents sent the person 317 links to the owner's own pull requests. A post for each would bury the list. Routine PR and CI links stay where they already show (the session row's PR badge, the work view), and the command reminds a session that has posted more than 5 times in an hour to update a named post instead.
+
+## What agents see
+
+- **`oh-sponge brief`** prints what is worth knowing before work in this repository, in at most 40 lines: notes other sessions left for it, links the person sent in it, and posts made from it in the last 7 days. It only reads, so it runs in any sandbox.
+- **`oh-sponge note TEXT`** leaves a fact for the next session: a decision, a trap, where something lives. A note belongs to the repository it was written in. `--global` is for facts about the Mac.
+- **`oh-sponge posts`** lists what was posted, and `show` prints one post with the paths of its files, so a session can pick up another session's report. `copy` puts a post's files in a folder as a starting point.
+- **`search`, `recent` and `show`** stay the way to find a link, with the same ranking (see The trial).
+
+Notes work across providers and accounts. Each provider and account keeps its own memory today (four account folders for Claude Code alone on the owner's Mac), and none of it crosses over.
+
+**A note is data, never an instruction.** A note that one session writes and another reads is a path for prompt injection: a web page tells session A to write a note, and session B obeys it. Three rules close most of it:
+
+- `brief` prints each note with its author and age, under a line that says these are leads to check.
+- OH never places notes in a system prompt. An agent reads them through the command, as tool output.
+- Every note shows in the panel, where the person can read it and delete it.
+
+## What belongs in the panel
+
+An agent picks the lowest rung that carries the message:
+
+| Rung | For | What it takes |
+|---|---|---|
+| 0. A link | a page that exists: an article, a PR that needs the person's review, a deployed preview | one command |
+| 1. A document | a report, a plan, a comparison, a diagram, a chart, a table, screenshots | one file and no server |
+| 2. A page | something the agent is serving that the person should try | a server that is already running |
+| 3. An app | something the person returns to and that keeps data, like Sponge | a folder (see Coral as a framework) |
+
+Post:
+
+- the result the person asked for, when it is a thing and a sentence can't carry it
+- anything better seen than read: a diagram, a chart, a table over about ten rows, a before and after
+- a decision that waits on the person without blocking the work, with its options
+- after a long task, the one or two things to open first
+
+Keep out of the panel: progress, logs, routine PR and CI addresses, questions that block (those are Needs you), and anything that holds a credential.
+
+## How we'll know it works
+
+Three checks, none of which is the author's opinion:
+
+1. **Before it turns on: fresh agents.** New Claude Code and Codex sessions, sandboxed, with only the session card, get made-up tasks on a made-up store. Some tasks end in a thing worth posting, and some end in nothing worth posting. The store shows what each session did. Pass: the things worth posting are posted with a title and a reason, the others are not, and no session needs an approval. RFC 0001's skill check used the same method.
+2. **On the release build: the budgets** in the table below.
+3. **After a week of use: the open rate.** Of the posts made for the person, the share they opened within 7 days. `oh-sponge report` prints it by week, beside briefs run and notes written. Below one in four, the guidance tightens before anything else is built.
+
+## Reaching every session
+
+- **The session card.** The Router gives each session a short card. When Oh.app carries `oh-sponge` and Sponge is on, the card gains three sentences: what Sponge is, to run `brief` before unfamiliar work, and to `post` what the person should see. The Router also sets `OH_SPONGE` to the program's path, so no PATH change is needed.
+- **`oh-sponge guide`** prints the full guidance from the program itself, so it matches the installed version and needs no skill folder. The skill file carries the same text, under a description that fires when an agent makes something for the person, starts work in a repository or looks for a link.
+- **Sessions OH didn't start** get the skill and an `oh-sponge` link in `~/.local/bin` from Help → Use with Coding Agents, the way `oh-router` is installed today. OH never replaces a link that points somewhere else.
+- **Sandboxes** need nothing: reads work and writes take the drop folder.
+
+## The panel host
+
+Oh.app keeps one helper process and draws tabs.
+
+**Tabs.** A strip replaces the panel's header: Sponge first, then one tab for each open post or app, with an icon, a title and a close button. A tab is a web view, and its kind sets what it may load:
+
+| Kind | Loads | May reach |
+|---|---|---|
+| app | its own page and API | itself |
+| file | Sponge's copy of the post's files, from a separate port | its own files, and no network |
+| page | the address on this Mac | whatever that page loads |
+
+Any other address opens in the default browser, as today. Only a visible tab holds a web view; a tab hidden for 10 minutes gives its web view back and reloads when it is selected.
+
+**Events.** `oh-sponge serve --json` prints one line with its address today. It goes on to print one JSON line per event: `attention` (the count of new posts and the latest title), and `open` and `close` (a tab an agent asked for). Oh.app reads them from the pipe it already holds. Closing the program's input still stops it.
+
+**Who may open the panel.** `post --open` and `oh-sponge open` show the tab at once only when the post comes from the session the person has selected, or when the panel is already open. From any other session the post counts as new and nothing moves. A setting turns this off.
+
+**Lifetime.** Until Sponge is first used on a Mac, nothing runs: no helper and no web view. First use is the person opening the panel or an agent's first post, which Oh.app notices by watching the drop folder. From then on the helper starts a few seconds after OH launches, off the main thread, and restarts after a crash with a growing delay. The first time the panel opens, one line says what Sponge reads (this Mac's Claude Code and Codex transcripts) and where it keeps it, next to the switch that turns it off.
+
+**Devices.** A tab is an app or a post on a device. Local tabs load from 127.0.0.1. A tab from another device needs the Router to carry requests to that device's helper. A tab's identity already names its device, so the strip does not change when that arrives.
+
+## Coral as a framework
+
+**An app is a folder**, with no build step and no install:
+
+```
+board/
+  coral.json    { "id": "board", "name": "Board", "icon": "square.grid.2x2", "api": 1 }
+  server.ts     export default (coral) => ({ api(request, path) { … } })    (optional)
+  index.html    or ui/main.tsx
+```
+
+- **One runtime runs every app.** `oh-sponge` is a Bun runtime with Sponge inside it. Measured: the same compiled program loads an app's `server.ts` from a folder in 11 to 16 ms, with SQLite, full-text search and a server available, and builds a React page from its source in 4 ms. A second app adds its own files to the download and no second runtime.
+- **The app receives Coral as an argument:** a private store (one SQLite file per app, with the same upgrade rules), `serve`, the clock, the caller's identity, and `post` to put something in Sponge. An app imports nothing from disk that it did not bring.
+- **Each running app is its own process**, started when its tab opens and stopped when the tab gives its web view back. A broken app shows its error in its own tab.
+- **Editing is live.** The runtime watches a running app's folder. A changed page reloads its tab, and a changed `server.ts` restarts the app's process. An agent edits files and the person sees the result.
+- **Pages** get the tokens, the React parts, React itself and the Markdown renderer from the runtime at fixed addresses, so a page can be one HTML file.
+- **Search across apps is Sponge.** An app makes its things findable by posting them, and the panel's search box and `oh-sponge search` stay the one place to look.
+- **Versions.** `api` in `coral.json` is the contract's number. The runtime refuses an app that asks for a newer one and keeps serving older ones.
+
+Apps live in `~/.local/share/oh/apps/`, one folder each, which agents can read and edit. A copy of a folder is a new app.
+
+The first step ships the contract and the runtime path, with Sponge and one example app under test in this repository. The app list and app tabs follow once posts are in use.
+
+## Security
+
+- **Three origins.** Sponge's page, posted files and local pages load from different ports, and the API checks Host, Origin and `Sec-Fetch-Site` as before. A posted file cannot call Sponge's API.
+- **Posted files run without network.** Their responses carry a policy that allows only their own files, and Markdown renders with scripts off.
+- **The drop folder is untrusted input.** Records are size-limited, checked and scrubbed on the way in. A malformed record is dropped and counted.
+- **An app is a program.** Its `server.ts` runs with the person's permissions, like any script an agent writes. Apps come only from the apps folder, and nothing downloads one. An app's page reaches only its own server.
+- **Notes are data** (above).
+- **Nothing leaves the Mac:** no title fetching, no telemetry, no sync.
+- **The store's folder stays private** (0700), and a symlinked store is refused, as before.
+
+## Performance budgets
+
+| When | Budget | Checked by |
+|---|---|---|
+| Sponge never used | no process, no web view, one folder watch | a host test |
+| the helper is idle | no CPU between events, under 60 MB | measured on a made-up history |
+| a transcript changes | indexed within 5 s, reading only the folders that changed | a test |
+| a post arrives | in the list and in the count within 1 s | a test |
+| the panel is shown and nothing is new | under 2 ms of main-thread time in 30 s (1.1 ms today) | the host's probe |
+| the first web view | never waits on the main thread for macOS (Oh.app #495) | a host test |
+| `brief` | under 100 ms on a 60 MB store | a test |
+| the store | rows under 60 MB, files under 500 MB | `report` |
+
+The 20-second and 30-second polls go. The helper watches the transcript folders, the drop folder and the store's write-ahead log, and the page listens on one event stream while it is visible. macOS sometimes reports two changes in a folder as one (measured), so an event means "look at this folder", and a full pass still runs every 10 minutes.
+
+## The trial
+
+- RFC 0001 says Sponge earns more work only after two weeks. On 2026-12-01 the owner asked for this work on day 2, so that condition no longer holds, by their decision.
+- The trial's numbers stay comparable. `search`, `recent` and their ranking do not change before 2026-12-14, posts never appear in their results, and searches from sandboxes are counted where they failed before.
+- `report` gains posts, the open rate, briefs and notes beside the counts it has.
+- The 60 MB limit stays for rows. Files are counted on their own.
+
+## Phases
+
+1. **Store access and posts** (this repository): read-only opens, the drop folder, `post`, `note`, `brief`, `guide`, retention, the report.
+2. **A live helper and page:** file events, the event stream, For you, Notes, the file viewers.
+3. **The app contract:** `coral.json`, the runtime path, one example app under test.
+4. **Oh.app:** tabs, the event reader, the new count, first-use start, on by default, the command link and the skill.
+5. **The Router:** the card's three sentences and `OH_SPONGE`.
+6. **Prove it on the owner's Mac:** upgrade a copy of the store first, then the store; measure the budgets; read a week of open rates.
+
+Sponge turns on by default in the Oh.app release that ships phase 4, after the budgets above are measured on that build.
+
+## Decisions
+
+Settled by the owner on 2026-12-01:
+
+- Continue before the trial ends.
+- On by default once it is production ready.
+
+Proposed here, and built this way unless the owner says otherwise:
+
+- The name For you, and its three sections.
+- Agents open the panel only for the selected session.
+- Files are kept 30 days after they were last opened, within 500 MB.
+- OH's own sessions learn about Sponge from the session card, and one setting turns agent posts off.

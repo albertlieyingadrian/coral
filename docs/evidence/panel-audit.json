@@ -1,0 +1,138 @@
+{
+  "generated": "2026-12-01",
+  "about": "The audit behind docs/rfc/0002-panel-and-apps.md. Counts and timings only: no addresses, titles, host names, session names or message text.",
+  "trial": {
+    "source": "oh-sponge report and oh-sponge stats on the owner's Mac, day 2 of the trial",
+    "day": 2,
+    "sightings": 18017,
+    "links": 10048,
+    "readingList": 1123,
+    "sessions": 778,
+    "transcriptFilesTracked": 5224,
+    "agentSearches": 0,
+    "finds": 0,
+    "feedback": 0,
+    "marks": 0,
+    "storeMB": 34
+  },
+  "feed": {
+    "source": "SQL counts on a throwaway copy of the owner's store, deleted afterwards",
+    "humanSentOrSavedLast30Days": 33,
+    "humanSentOrSavedLast7Days": 5,
+    "agentSentInTwoOrMoreSessionsWithin14Days": 20,
+    "agentSentInThreeOrMoreSessionsWithin14Days": 2,
+    "newReadingListLinksFromAgentsPerDay": 52.1,
+    "newOwnWorkLinksPerDay": 129.4,
+    "ownPullRequestLinksAgentsSentInOneWeek": 317,
+    "localAddressesAgentsSentIn14Days": 11,
+    "sessionsWithSightingsInOneWeek": 232,
+    "projectsInOneWeek": 32
+  },
+  "whatAgentsMake": {
+    "source": "visualWork in links-evidence.json: 60 days of transcripts, 756 active sessions (205 Claude Code, 551 Codex)",
+    "localServerStarts": {
+      "count": 1320,
+      "sessions": 104
+    },
+    "screenshots": {
+      "count": 438,
+      "sessions": 115
+    },
+    "htmlFiles": {
+      "count": 167,
+      "sessions": 44
+    },
+    "publishedPages": {
+      "count": 59,
+      "sessions": 12
+    },
+    "svgFiles": {
+      "count": 15,
+      "sessions": 4
+    }
+  },
+  "sandbox": {
+    "question": "What can a sandboxed agent session do with Sponge?",
+    "method": "`codex sandbox -c 'sandbox_mode=\"workspace-write\"' -- COMMAND` and the same with read-only, with a made-up store outside the working folder. codex-cli 0.169.0, macOS 27.2, Bun 1.3.14.",
+    "workspaceWrite": {
+      "ohSpongeAdd": "fails: EPERM on chmod of the store's folder",
+      "ohSpongeSearch": "fails the same way, before reading anything",
+      "readOnlyOpenWithoutChmod": "works, with no writer and with another process writing 20 rows a second",
+      "readOnlyOpenWhenWalFilesAreMissing": "fails (unable to open database file); the immutable flag then reads the checkpointed file",
+      "writableFolders": [
+        "the working folder",
+        "/tmp",
+        "the per-user temporary folder"
+      ],
+      "deniedFolders": [
+        "the store's folder",
+        "~/.local/state"
+      ],
+      "routerUnixSocket": "connect refused: Operation not permitted",
+      "loopbackTcp": "a server on 127.0.0.1 answers 200 outside the sandbox and is unreachable inside"
+    },
+    "readOnly": {
+      "readOnlyOpenWithoutChmod": "works",
+      "writableFolders": []
+    },
+    "note": "macOS keeps a WAL store's -wal and -shm files after the last connection closes, which is what lets a session without write access to the folder read it."
+  },
+  "runtime": {
+    "question": "Can one compiled program run apps that are plain folders?",
+    "method": "`bun build --compile` of a 6-line entry that imports the path given as its first argument; the app is a separate file that uses bun:sqlite with FTS5, Bun.serve and a file next to itself.",
+    "compiledProgramMB": 63.4,
+    "appBundleBytes": 609,
+    "loadsBundledJs": true,
+    "loadsTypeScriptSourceWithoutABuild": true,
+    "appLoadMs": [
+      10.8,
+      11.2,
+      11.3,
+      12.1,
+      15.6
+    ],
+    "processStartToExitSeconds": [
+      0.02,
+      0.02,
+      0.03
+    ],
+    "installedOhSpongeRunsAsTheRuntime": "BUN_BE_BUN=1 oh-sponge -e … prints Bun 1.3.14",
+    "buildsATsxPageFromSource": {
+      "method": "Bun.build inside the compiled program, React left as an import the runtime provides",
+      "ms": 4.1,
+      "outputBytes": 313
+    }
+  },
+  "fileEvents": {
+    "question": "Can file events replace the 20-second transcript poll and the 30-second page poll?",
+    "method": "node:fs watch in Bun 1.3.14 on macOS: a recursive watch over 3,000 files in 60 folders, a watch on a store's -wal file and one on its folder, with another process appending and inserting.",
+    "appendToAnExistingFile": "reported with its relative path about 55 ms later",
+    "twoChangesInOneFolderWithinMilliseconds": "reported as one event that names one of the two files",
+    "commitFromAnotherProcess": "the -wal file's watch fires for each commit",
+    "tenSecondsWatching": {
+      "cpuMs": 51.9,
+      "includes": "start-up and creating the store"
+    },
+    "consequence": "An event means the folder changed, not that one file did. Index the folder, and keep a full pass every 10 minutes."
+  },
+  "host": {
+    "source": "Oh.app pull request 495, measured with a made-up store",
+    "firstWebViewMainThreadMs": [
+      55,
+      107
+    ],
+    "shownIdle38SecondsMainThreadMs": 1.1,
+    "hiddenIdleMainThreadMs": 0.8,
+    "serverCpuShareOfOneCore": 0.005,
+    "serverMemoryMB": [
+      37,
+      39
+    ],
+    "webKitHelpersWhileKeptMB": 41
+  },
+  "skillReach": {
+    "source": "45 Codex transcripts written since 2026-11-30 noon in one Codex home on the owner's Mac",
+    "listTheSkill": 6,
+    "ranTheCommand": 0
+  }
+}
