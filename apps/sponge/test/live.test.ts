@@ -1,0 +1,533 @@
+/**
+ * Keeping the store current while Sponge serves: the scanner, the watcher loop, what changed, the
+ * page's stream and `serve --json`. Every transcript, store, post and address here is made up.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync, type watch as Watch } from "node:fs";
+import { dirname, join } from "node:path";
+import { putRecord } from "@hraness/coral/drop";
+import { StoreEvents, type Attention, type Change, type OpenRequest } from "../src/events.ts";
+import { Live, type Round } from "../src/live.ts";
+import type { PostInput } from "../src/posts.ts";
+import { newEnvelope, type SpongeRecord } from "../src/records.ts";
+import { Scanner } from "../src/scan.ts";
+import { serveLinks } from "../src/server.ts";
+import { LinksStore } from "../src/store.ts";
+import type { Principal } from "../src/types.ts";
+import { canonicalize } from "../src/url.ts";
+import { AT_FIXTURE, CLAUDE_SESSION, FIXTURE_NOW, OWNER, at, tempDir, writeFixture } from "./fixture.ts";
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+const scratch = () => {
+  const d = realpathSync(tempDir("sponge-live-"));
+  dirs.push(d);
+  return d;
+};
+
+const CLAUDE: Principal = { kind: "agent", provider: "anthropic", app: "claude-code" };
+const CODEX: Principal = { kind: "agent", provider: "openai", app: "codex" };
+const PERSON: Principal = { kind: "human", app: "oh-sponge" };
+const NOW = new Date(Date.UTC(2026, 10, 20, 12, 0, 0));
+const key = (url: string) => canonicalize(url)!.key;
+const newId = () => randomBytes(8).toString("hex");
+const MAIN = `claude/projects/-work-demo/${CLAUDE_SESSION}.jsonl`;
+
+let line = 0;
+/** A person's message in a Claude Code transcript, naming an address. */
+const said = (url: string) =>
+  JSON.stringify({ type: "user", sessionId: CLAUDE_SESSION, cwd: "/work/demo", uuid: `live-${++line}`, timestamp: at(40), message: { role: "user", content: `Have a look at ${url}` }, origin: { kind: "human" } }) + "\n";
+
+/** Wait until `ready` holds, checking every few milliseconds. Returns how long it took. */
+async function until(ready: () => unknown, ms = 5000): Promise<number> {
+  const started = performance.now();
+  while (!ready()) {
+    if (performance.now() - started > ms) throw new Error(`not within ${ms} ms`);
+    await Bun.sleep(10);
+  }
+  return performance.now() - started;
+}
+
+/** Transcripts written a moment ago, a store, and their roots. */
+function home(): { dir: string; root: string; store: LinksStore; path: string; roots: ReturnType<typeof writeFixture> } {
+  const dir = scratch();
+  const roots = writeFixture(join(dir, "home"));
+  const path = join(dir, "store", "sponge.sqlite");
+  return { dir, root: join(dir, "home"), store: new LinksStore(path, OWNER, AT_FIXTURE), path, roots };
+}
+
+/** A watcher that reports only what the test says, to stand in for events the system lost. */
+function fakeWatch() {
+  const listeners = new Map<string, (type: string, name: string | null) => void>();
+  const watch = ((path: string, _options: unknown, listener: (type: string, name: string | null) => void) => {
+    listeners.set(path, listener);
+    return {
+      close: () => listeners.delete(path),
+      on() {
+        return this;
+      },
+    };
+  }) as unknown as typeof Watch;
+  return { watch, fire: (path: string, name: string | null) => listeners.get(path)?.("change", name), listeners };
+}
+
+/** A post as `oh-sponge post` adds it: a link from Claude Code, unless `over` says otherwise. */
+function post(store: LinksStore, over: Partial<PostInput> = {}): { id: string; thread: string } {
+  const input: PostInput = {
+    id: newId(), at: store.now().toISOString(), by: CLAUDE, session: "session-a", kind: "link", title: "Coverage by package", why: "You asked which packages lack tests",
+    url: "https://example.org/coverage", scope: "github.com/acme/widgets", place: "acme/widgets", ...over,
+  };
+  return { id: input.id, ...store.posts.add(input, "cli") };
+}
+
+function movable(): { now: () => Date; to: (ms: number) => void } {
+  let ms = NOW.getTime();
+  return { now: () => new Date(ms), to: (offset) => void (ms = NOW.getTime() + offset) };
+}
+
+describe("the scanner", () => {
+  test("a walk finds every transcript, then only what changed since it was read", () => {
+    const { root, roots } = home();
+    const scanner = new Scanner();
+    const first = scanner.walk(roots);
+    expect(first.changed.length).toBe(6);
+    expect(first.all.length).toBe(6);
+    for (const f of first.changed) scanner.seen(f);
+    expect(scanner.walk(roots).changed).toEqual([]);
+    appendFileSync(join(root, MAIN), said("https://example.org/a"));
+    expect(scanner.walk(roots).changed.map((f) => f.path)).toEqual([join(root, MAIN)]);
+  });
+
+  test("a quick look finds new transcripts and folders, and not a transcript that grew", () => {
+    const { root, roots } = home();
+    const scanner = new Scanner();
+    for (const f of scanner.walk(roots).changed) scanner.seen(f);
+    const known = join(root, "claude/projects/-work-demo/33333333-3333-4333-8333-333333333333.jsonl");
+    const deep = join(root, "codex/sessions/2026/11/21/rollout-2026-11-21T09-00-00-new.jsonl");
+    writeFileSync(known, said("https://example.org/b"));
+    mkdirSync(dirname(deep), { recursive: true });
+    writeFileSync(deep, "{}\n");
+    // A transcript grows in a folder where nothing was added: its time stays, so it is not read.
+    appendFileSync(join(root, "codex/sessions/2026/11/20/rollout-2026-11-20T10-30-00-exec.jsonl"), "{}\n");
+    expect(scanner.quick().map((f) => f.path).sort()).toEqual([deep, known].sort());
+  });
+
+  test("checks recently changed transcripts, and a folder an event named", () => {
+    const { root, roots } = home();
+    const cold = join(root, "claude/projects/-work-demo", `${CLAUDE_SESSION}/subagents/agent-a1.jsonl`);
+    const hourAgo = new Date(Date.now() - 36e5);
+    utimesSync(cold, hourAgo, hourAgo);
+    const scanner = new Scanner();
+    for (const f of scanner.walk(roots).changed) scanner.seen(f);
+    appendFileSync(join(root, MAIN), said("https://example.org/d"));
+    appendFileSync(cold, "{}\n");
+    expect(scanner.recent(Date.now(), 15 * 60_000).map((f) => f.path)).toEqual([join(root, MAIN)]);
+    expect(scanner.folder(roots[0]!, dirname(cold)).map((f) => f.path)).toEqual([cold]);
+    // A folder outside the root is not read.
+    expect(scanner.folder(roots[0]!, root)).toEqual([]);
+  });
+
+  test("forgets a folder that is gone, and what was in it", () => {
+    const { root, roots } = home();
+    const scanner = new Scanner();
+    for (const f of scanner.walk(roots).changed) scanner.seen(f);
+    const before = scanner.size;
+    rmSync(join(root, "codex"), { recursive: true });
+    expect(scanner.quick()).toEqual([]);
+    expect(scanner.size.files).toBe(before.files - 4);
+    expect(scanner.size.folders).toBeLessThan(before.folders);
+  });
+});
+
+describe("the live loop", () => {
+  test("reads a transcript within a moment of a write, and a new one in a new folder", async () => {
+    const { root, store, roots } = home();
+    await Bun.sleep(100); // so the fixture's own writes are not reported as events
+    const live = new Live(store, { roots: () => roots });
+    await live.ready;
+    try {
+      expect(live.describe()).toMatchObject({ watching: 2, roots: 2, files: 6, waiting: 0 });
+      appendFileSync(join(root, MAIN), said("https://example.org/appended"));
+      const appended = await until(() => store.link(key("https://example.org/appended")));
+      const fresh = join(root, "claude/projects/-work-other/44444444-4444-4444-8444-444444444444.jsonl");
+      mkdirSync(dirname(fresh), { recursive: true });
+      writeFileSync(fresh, said("https://example.org/new-session"));
+      const created = await until(() => store.link(key("https://example.org/new-session")));
+      // The promise is within 5 seconds; it is usually a tenth of one.
+      expect(Math.max(appended, created)).toBeLessThan(5000);
+    } finally {
+      await live.stop();
+    }
+  });
+
+  test("finds what a lost event would have named: the hot set, then a quick look, then a walk", async () => {
+    const { root, store, roots } = home();
+    const cold = join(root, "claude/projects/-work-cold/55555555-5555-4555-8555-555555555555.jsonl");
+    mkdirSync(dirname(cold), { recursive: true });
+    writeFileSync(cold, said("https://example.org/old"));
+    const hourAgo = new Date(Date.now() - 36e5);
+    utimesSync(cold, hourAgo, hourAgo);
+    const fake = fakeWatch();
+    const found = new Map<string, Round["kind"]>();
+    const watching = ["https://example.org/hot", "https://example.org/unnamed", "https://example.org/cold"];
+    const live = new Live(store, {
+      roots: () => roots, watch: fake.watch, settleMs: 10, quickEveryMs: 150, walkEveryMs: 600,
+      onRound: (round) => {
+        for (const url of watching) if (!found.has(url) && store.link(key(url))) found.set(url, round.kind);
+      },
+    });
+    await live.ready;
+    const codex = roots[1]!.path;
+    const elsewhere = () => fake.fire(codex, "2026/11/20/rollout-2026-11-20T10-30-00-exec.jsonl");
+    try {
+      // A transcript just read grows, and the only event names another folder.
+      appendFileSync(join(root, MAIN), said("https://example.org/hot"));
+      elsewhere();
+      await until(() => found.has("https://example.org/hot"));
+      expect(found.get("https://example.org/hot")).toBe("events");
+      // A new transcript in a known folder that no event named.
+      writeFileSync(join(root, "claude/projects/-work-demo/66666666-6666-4666-8666-666666666666.jsonl"), said("https://example.org/unnamed"));
+      elsewhere();
+      await until(() => found.has("https://example.org/unnamed"));
+      expect(found.get("https://example.org/unnamed")).toBe("quick");
+      // A transcript untouched for an hour grows, and its event is lost.
+      appendFileSync(cold, said("https://example.org/cold"));
+      elsewhere();
+      await until(() => found.has("https://example.org/cold"));
+      expect(found.get("https://example.org/cold")).toBe("walk");
+    } finally {
+      await live.stop();
+    }
+  });
+
+  test("takes in a record from the drop folder within a second", async () => {
+    const { dir, store } = home();
+    const folder = join(dir, "drop");
+    const live = new Live(store, { roots: () => [], drop: [folder] });
+    await live.ready;
+    try {
+      const record = { ...newEnvelope(CODEX, "session-a", "/work/demo", FIXTURE_NOW), kind: "save", url: "https://www.sqlite.org/wal.html" } as SpongeRecord;
+      putRecord([folder], record.id, record);
+      expect(await until(() => store.link(key("https://www.sqlite.org/wal.html")), 1000)).toBeLessThan(1000);
+    } finally {
+      await live.stop();
+    }
+  });
+
+  test("notices another program's write through the store's log", async () => {
+    const { store, path } = home();
+    const events = new StoreEvents(store);
+    const changes: Change[] = [];
+    events.onChange((c) => changes.push(c));
+    const live = new Live(store, { roots: () => [], storeFile: path, onRound: () => events.check() });
+    await live.ready;
+    const other = new LinksStore(path, OWNER, AT_FIXTURE);
+    try {
+      other.save({ url: "https://bun.sh/docs/api/sqlite", by: PERSON, source: "cli" });
+      expect(await until(() => changes.some((c) => c.links), 1000)).toBeLessThan(1000);
+    } finally {
+      other.close();
+      await live.stop();
+    }
+  });
+
+  test("does nothing between events: no polling, and its own writes don't keep it busy", async () => {
+    const { store, path, roots } = home();
+    const fake = fakeWatch();
+    let rounds = 0;
+    const live = new Live(store, { roots: () => roots, watch: fake.watch, settleMs: 10, quickEveryMs: 50, walkEveryMs: 100, onRound: () => rounds++ });
+    await live.ready;
+    await Bun.sleep(400);
+    expect(rounds).toBe(1);
+    await live.stop();
+
+    // With the real watcher on the store's log, its own first reading wakes it once or twice, then it rests.
+    let real = 0;
+    const second = new Live(store, { roots: () => roots, storeFile: path, onRound: () => real++ });
+    await second.ready;
+    await Bun.sleep(300);
+    const settled = real;
+    await Bun.sleep(400);
+    expect(real).toBe(settled);
+    expect(settled).toBeLessThanOrEqual(3);
+    await second.stop();
+  });
+
+  test("reads a backlog a turn at a time, newest first, until it is done", async () => {
+    const { root, store, roots } = home();
+    const files = new Scanner().walk(roots).all.map((f) => f.path).sort();
+    // The newest is the one written last below.
+    files.forEach((path, i) => {
+      const t = new Date(Date.now() - (files.length - i) * 60_000);
+      utimesSync(path, t, t);
+    });
+    const newest = files.at(-1)!;
+    const rounds: Round[] = [];
+    let firstRead: string[] = [];
+    const live = new Live(store, {
+      roots: () => roots, watch: fakeWatch().watch, budgetMs: 0,
+      onRound: (round) => {
+        if (!rounds.length) firstRead = store.filePaths();
+        rounds.push(round);
+      },
+    });
+    try {
+      await until(() => rounds.length && rounds.at(-1)!.waiting === 0);
+      expect(firstRead).toEqual([newest]);
+      expect(rounds[0]!.waiting).toBe(files.length - 1);
+      expect(rounds.reduce((n, r) => n + r.files, 0)).toBe(files.length);
+      expect(store.filePaths().sort()).toEqual(files);
+      expect(root).toBeTruthy();
+    } finally {
+      await live.stop();
+    }
+  });
+
+  test("stopping waits for a round in progress and lets go of every watcher", async () => {
+    const { store, roots, dir } = home();
+    const live = new Live(store, { roots: () => roots, drop: [join(dir, "drop")] });
+    expect(live.describe().watching).toBe(3);
+    await live.stop();
+    expect(live.describe().watching).toBe(0);
+    store.close();
+  });
+});
+
+describe("what changed", () => {
+  test("posts waiting for the person: from agents, not opened or archived, newer than their last look", () => {
+    const clock = movable();
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: clock.now });
+    const events = new StoreEvents(store);
+    const told: Attention[] = [];
+    events.onAttention((a) => told.push(a));
+    expect(events.attention()).toEqual({ new: 0, thread: null, title: null, ohSession: null, bySession: {} });
+
+    const a = post(store, { ohSession: "oh-1", name: "coverage" });
+    events.check();
+    expect(events.attention()).toEqual({ new: 1, thread: a.thread, title: "Coverage by package", ohSession: "oh-1", bySession: { "oh-1": 1 } });
+    post(store, { by: PERSON, title: "My own link" });
+    post(store, { kind: "note", title: "The release job reads main", body: "The release job reads main", url: undefined });
+    events.check();
+    expect(events.attention().new).toBe(1);
+
+    clock.to(60_000);
+    const b = post(store, { title: "Flaky tests", url: "https://example.org/flaky", ohSession: "oh-2" });
+    events.check();
+    expect(events.attention()).toEqual({ new: 2, thread: b.thread, title: "Flaky tests", ohSession: "oh-2", bySession: { "oh-1": 1, "oh-2": 1 } });
+
+    store.posts.mark(b.thread, "opened", clock.now().toISOString());
+    events.check();
+    expect(events.attention()).toMatchObject({ new: 1, thread: a.thread });
+
+    store.markForYouSeen(clock.now());
+    events.check();
+    expect(events.attention().new).toBe(0);
+
+    // A new version brings a thread back; archiving takes it away.
+    clock.to(120_000);
+    post(store, { ohSession: "oh-1", name: "coverage", title: "Coverage by package, again" });
+    events.check();
+    expect(events.attention()).toMatchObject({ new: 1, thread: a.thread, title: "Coverage by package, again" });
+    store.posts.mark(a.thread, "archived", true);
+    events.check();
+    expect(events.attention().new).toBe(0);
+
+    // Told only when it changed: after the first post, the second, the open, the look, the version, the archive.
+    expect(told.map((t) => t.new)).toEqual([1, 2, 1, 0, 1, 0]);
+    // Two weeks on, nothing that old is new.
+    expect(store.markForYouSeen(new Date(0))).toBe(new Date(NOW.getTime() + 60_000).toISOString());
+  });
+
+  test("tells what changed, and nothing when nothing did", () => {
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
+    const events = new StoreEvents(store);
+    const changes: Change[] = [];
+    events.onChange((c) => changes.push(c));
+    events.check();
+    expect(changes).toEqual([]);
+    store.save({ url: "https://www.sqlite.org/wal.html", by: PERSON, source: "cli" });
+    events.check();
+    expect(changes.at(-1)).toEqual({ links: true, posts: false });
+    post(store);
+    events.check();
+    expect(changes.at(-1)?.posts).toBe(true);
+    store.mark(key("https://www.sqlite.org/wal.html"), "archived", true);
+    events.check();
+    expect(changes.at(-1)).toEqual({ links: true, posts: true });
+    const told = changes.length;
+    events.check();
+    expect(changes.length).toBe(told);
+  });
+
+  test("another program's change shows, even one that only removed rows", () => {
+    const path = join(scratch(), "store", "sponge.sqlite");
+    const store = new LinksStore(path, OWNER, { now: () => NOW });
+    const events = new StoreEvents(store);
+    const changes: Change[] = [];
+    events.onChange((c) => changes.push(c));
+    const other = new LinksStore(path, OWNER, { now: () => NOW });
+    post(other, { ohSession: "oh-3" });
+    events.check();
+    expect(changes.at(-1)?.posts).toBe(true);
+    expect(events.attention()).toMatchObject({ new: 1, ohSession: "oh-3" });
+    other.db.query("DELETE FROM sessions").run();
+    events.check();
+    expect(changes.at(-1)).toEqual({ links: true, posts: true });
+    other.close();
+  });
+
+  test("an agent's request to show a post counts only while it is fresh, and only once", () => {
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
+    post(store, { open: true, title: "Before Sponge was serving" });
+    const events = new StoreEvents(store);
+    const asked: OpenRequest[] = [];
+    events.onOpen((o) => asked.push(o));
+    const a = post(store, { open: true, ohSession: "oh-1", url: "https://example.org/a", title: "Open me" });
+    post(store, { title: "Not asked to open" });
+    post(store, { open: true, at: new Date(NOW.getTime() - 10 * 60_000).toISOString(), title: "Handed in late" });
+    events.check();
+    events.check();
+    expect(asked).toEqual([{ thread: a.thread, post: a.id, kind: "link", title: "Open me", url: "https://example.org/a", ohSession: "oh-1", session: "session-a", at: NOW.toISOString() }]);
+  });
+});
+
+/** Server-sent events, a message at a time. */
+function stream(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let pending: ReturnType<typeof reader.read> | null = null;
+  return {
+    /** The next message, or null when none comes within `ms`. */
+    async next(ms = 2000): Promise<string | null> {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const end = buffer.indexOf("\n\n");
+        if (end !== -1) {
+          const message = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          return message;
+        }
+        const left = deadline - Date.now();
+        if (left <= 0) return null;
+        pending ??= reader.read();
+        const got = await Promise.race([pending, Bun.sleep(left).then(() => null)]);
+        if (!got) return null;
+        pending = null;
+        if (got.done) return null;
+        buffer += decoder.decode(got.value, { stream: true });
+      }
+    },
+    cancel: () => reader.cancel(),
+  };
+}
+
+const data = (message: string | null) => JSON.parse(message!.split("\n").find((l) => l.startsWith("data: "))!.slice(6));
+
+describe("the page's stream", () => {
+  const page = { "index.html": new TextEncoder().encode("<!doctype html><title>t</title>") };
+
+  test("says what changed: posts at once, links at most every 5 seconds", async () => {
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
+    const served = await serveLinks(store, { assets: page, live: false });
+    const response = await fetch(`${served.url}api/events`);
+    expect(response.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const events = stream(response.body!);
+    try {
+      expect(await events.next()).toBe("retry: 2000");
+      store.save({ url: "https://www.sqlite.org/wal.html", by: PERSON, source: "cli" });
+      served.events.check();
+      expect(data(await events.next())).toEqual({ links: true, posts: false, new: 0 });
+      store.save({ url: "https://bun.sh/docs/api/sqlite", by: PERSON, source: "cli" });
+      served.events.check();
+      expect(await events.next(300)).toBeNull();
+      post(store);
+      served.events.check();
+      expect(data(await events.next())).toEqual({ links: false, posts: true, new: 1 });
+    } finally {
+      await events.cancel();
+      await served.close();
+    }
+  });
+
+  test("a change made from the page reaches it at once", async () => {
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
+    const served = await serveLinks(store, { assets: page, live: false });
+    const events = stream((await fetch(`${served.url}api/events`)).body!);
+    try {
+      expect(await events.next()).toBe("retry: 2000");
+      const saved = await fetch(`${served.url}api/save`, {
+        method: "POST",
+        headers: { Origin: `http://127.0.0.1:${served.port}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://www.sqlite.org/wal.html" }),
+      });
+      expect(saved.status).toBe(200);
+      expect(data(await events.next())).toEqual({ links: true, posts: false, new: 0 });
+    } finally {
+      await events.cancel();
+      await served.close();
+    }
+  });
+});
+
+describe("serve --json", () => {
+  test("prints the address, then what waits for the person and what an agent asked to show", async () => {
+    const dir = scratch();
+    mkdirSync(join(dir, "home"));
+    mkdirSync(join(dir, "transcripts"));
+    writeFileSync(join(dir, "sponge.json"), JSON.stringify({ owner: OWNER, trial: { start: new Date().toISOString().slice(0, 10) } }));
+    const env = (agent: boolean): Record<string, string> => ({
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: join(dir, "home"),
+      TMPDIR: process.env.TMPDIR ?? "/tmp",
+      OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"),
+      OH_SPONGE_CONFIG: join(dir, "sponge.json"),
+      OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts"),
+      OH_SPONGE_DROP: join(dir, "drop"),
+      ...(agent ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cli-session", OH_SESSION_ID: "oh-7" } : {}),
+    });
+    const cli = join(import.meta.dir, "..", "src", "cli.ts");
+    const serve = Bun.spawn([process.execPath, cli, "serve", "--json"], { env: env(false), cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const reader = serve.stdout.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const nextLine = async (ms = 3000): Promise<Record<string, unknown>> => {
+      const deadline = Date.now() + ms;
+      let pending: ReturnType<typeof reader.read> | null = null;
+      for (;;) {
+        const end = buffer.indexOf("\n");
+        if (end !== -1) {
+          const text = buffer.slice(0, end);
+          buffer = buffer.slice(end + 1);
+          return JSON.parse(text);
+        }
+        const left = deadline - Date.now();
+        if (left <= 0) throw new Error(`no line within ${ms} ms: ${await new Response(serve.stderr).text()}`);
+        pending ??= reader.read();
+        const got = await Promise.race([pending, Bun.sleep(left).then(() => null)]);
+        if (!got) continue;
+        pending = null;
+        if (got.done) throw new Error("serve stopped");
+        buffer += decoder.decode(got.value, { stream: true });
+      }
+    };
+    try {
+      const address = await nextLine(20_000);
+      expect(String(address.url)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/);
+      expect(await nextLine()).toEqual({ event: "attention", new: 0, thread: null, title: null, ohSession: null, bySession: {} });
+
+      const posted = Bun.spawnSync([process.execPath, cli, "post", "https://example.org/coverage", "--title", "Coverage by package", "--why", "You asked which packages lack tests", "--open"], { env: env(true), cwd: dir });
+      expect(posted.exitCode).toBe(0);
+      const told = [await nextLine(), await nextLine()];
+      expect(told[0]).toMatchObject({ event: "open", kind: "link", title: "Coverage by package", url: "https://example.org/coverage", ohSession: "oh-7", session: "cli-session" });
+      expect(told[1]).toMatchObject({ event: "attention", new: 1, title: "Coverage by package", ohSession: "oh-7", bySession: { "oh-7": 1 } });
+    } finally {
+      serve.stdin.end();
+    }
+    expect(await serve.exited).toBe(0);
+  }, 40_000);
+});

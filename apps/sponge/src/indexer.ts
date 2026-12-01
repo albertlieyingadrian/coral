@@ -96,7 +96,7 @@ export async function indexTranscripts(store: LinksStore, options: IndexOptions 
 }
 
 /** Forget read positions of transcripts that are gone, or older than the window this pass read. */
-function forgetStale(store: LinksStore, listed: Set<string>, sinceMs: number): void {
+export function forgetStale(store: LinksStore, listed: Set<string>, sinceMs: number): void {
   const stale: string[] = [];
   for (const path of store.filePaths()) {
     if (listed.has(path)) continue;

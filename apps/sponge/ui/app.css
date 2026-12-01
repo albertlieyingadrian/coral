@@ -18,6 +18,7 @@
 .filters { display: flex; gap: 4px; align-items: center; padding-bottom: 6px; flex-wrap: wrap; }
 
 main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.newer { position: sticky; top: 8px; z-index: 2; display: block; margin: 8px auto 0; box-shadow: 0 1px 6px rgb(0 0 0 / 0.12); }
 .rows { list-style: none; margin: 0; padding: 6px 6px 24px; }
 .row {
   display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px;

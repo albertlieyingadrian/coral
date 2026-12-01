@@ -633,6 +633,24 @@ export class LinksStore {
     return (this.db.query("SELECT max(indexed_at) AS at FROM files").get() as { at: string | null }).at;
   }
 
+  /** When the person last looked at For you. Posts that arrived before then are not new to them. */
+  forYouSeen(): string | null {
+    return this.metaValue("foryou_seen") ?? null;
+  }
+
+  /**
+   * The person looked at For you, showing what had arrived by `through`. Never later than now, and
+   * never earlier than a look already recorded. Returns the time kept.
+   */
+  markForYouSeen(through: Date): string {
+    const now = this.now();
+    const at = (through.getTime() > now.getTime() || Number.isNaN(through.getTime()) ? now : through).toISOString();
+    const kept = this.forYouSeen();
+    if (kept && kept >= at) return kept;
+    this.setMeta("foryou_seen", at);
+    return at;
+  }
+
   private metaValue(name: string): string | undefined {
     return (this.db.query("SELECT value FROM meta WHERE name = ?").get(name) as { value: string } | null)?.value;
   }

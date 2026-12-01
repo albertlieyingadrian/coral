@@ -1,8 +1,8 @@
-import { json, serveLocal, type Assets, type Served } from "@hraness/coral/serve";
+import { json, serveLocal, type Assets, type CallContext, type Served } from "@hraness/coral/serve";
 import { buildUi } from "./build.ts";
+import { StoreEvents, type Change } from "./events.ts";
 import { getSearch, recordFeedback, recordSearch, type Filters, type Who } from "./feedback.ts";
-import { indexTranscripts, type IndexOptions } from "./indexer.ts";
-import { takeIn } from "./records.ts";
+import { Live, type LiveOptions } from "./live.ts";
 import { count, list, search, snippet, terms, VIEWS, type Query, type View } from "./search.ts";
 import { MARK_FIELDS, authorName, type LinksStore, type MarkField } from "./store.ts";
 
@@ -40,7 +40,84 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   return value && typeof value === "object" ? value : {};
 }
 
-export function linksApi(store: LinksStore) {
+/** Links changes reach a page at most this often; posts changes go at once. */
+const LINKS_EVERY_MS = 5_000;
+
+/**
+ * The page's stream of changes (server-sent events). It sends `change` with what changed and how
+ * many posts wait for the person, and nothing else: no timer runs for a page that is open and idle.
+ */
+function changeStream(events: StoreEvents, request: Request, context?: CallContext): Response {
+  context?.keepOpen();
+  const encoder = new TextEncoder();
+  let stop = () => {};
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const pending: Change = { links: false, posts: false };
+      let linksAt = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const send = (text: string) => {
+        try {
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          stop();
+        }
+      };
+      const flush = () => {
+        clearTimeout(timer);
+        timer = undefined;
+        const now = Date.now();
+        const links = pending.links && now - linksAt >= LINKS_EVERY_MS;
+        if (links || pending.posts) {
+          if (links) {
+            linksAt = now;
+            pending.links = false;
+          }
+          const posts = pending.posts;
+          pending.posts = false;
+          send(`event: change\ndata: ${JSON.stringify({ links, posts, new: events.attention().new })}\n\n`);
+        }
+        if (pending.links) timer = setTimeout(flush, linksAt + LINKS_EVERY_MS - now);
+      };
+      const off = events.onChange((change) => {
+        pending.links ||= change.links;
+        pending.posts ||= change.posts;
+        if (change.posts || !timer) flush();
+      });
+      stop = () => {
+        off();
+        clearTimeout(timer);
+        try {
+          controller.close();
+        } catch {
+          // closed already
+        }
+      };
+      request.signal.addEventListener("abort", () => stop());
+      // How long a page waits before it connects again after the stream drops.
+      send("retry: 2000\n\n");
+    },
+    cancel() {
+      stop();
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+}
+
+/** The page's calls. With `events`, it also serves the stream of changes and reports its own writes. */
+export function linksApi(store: LinksStore, events?: StoreEvents) {
+  const handle = linksCalls(store);
+  return async (request: Request, path: string, url: URL, context?: CallContext): Promise<Response | null> => {
+    if (events && request.method === "GET" && path === "/api/events") return changeStream(events, request, context);
+    try {
+      return await handle(request, path, url);
+    } finally {
+      if (events && request.method !== "GET" && request.method !== "HEAD") events.check();
+    }
+  };
+}
+
+function linksCalls(store: LinksStore) {
   return async (request: Request, path: string, url: URL): Promise<Response | null> => {
     if (request.method === "GET" && path === "/api/links") {
       const q = query(url);
@@ -96,46 +173,43 @@ export interface ServeLinksOptions {
   port?: number;
   /** The built page, when the program carries it (a compiled oh-sponge); otherwise it is built now. */
   assets?: Assets;
-  /** Read new transcript lines this often while serving. */
-  indexEveryMs?: number;
-  index?: IndexOptions;
-  /** The folders where sessions that may not write the store leave their records (records.ts); taken in on the same beat. */
-  drop?: string[];
+  /** How to keep the store current while serving (live.ts); false to serve the store as it is. */
+  live?: LiveOptions | false;
 }
 
-export async function serveLinks(store: LinksStore, options: ServeLinksOptions = {}): Promise<Served & { stopIndexing(): void }> {
+export interface ServedLinks extends Served {
+  /** What changed in the store, as it happens. */
+  events: StoreEvents;
+  live: Live | null;
+  /** Stop serving and watching, and wait for a round in progress, so the store can be closed. */
+  close(): Promise<void>;
+}
+
+export async function serveLinks(store: LinksStore, options: ServeLinksOptions = {}): Promise<ServedLinks> {
   const assets = options.assets ?? (await buildUi());
-  const served = serveLocal({ api: linksApi(store), assets }, { port: options.port });
-  let running = false;
-  let stopped = false;
-  const tick = async () => {
-    if (running || stopped) return;
-    running = true;
-    try {
-      if (options.drop) takeIn(store, options.drop);
-    } catch (error) {
-      console.error("take in:", error instanceof Error ? error.message : error);
-    }
-    try {
-      await indexTranscripts(store, { budgetMs: 4000, ...options.index });
-    } catch (error) {
-      console.error("index:", error instanceof Error ? error.message : error);
-    } finally {
-      running = false;
-    }
-  };
-  const timer = options.indexEveryMs === 0 ? undefined : setInterval(tick, options.indexEveryMs ?? 20_000);
-  if (options.indexEveryMs !== 0) void tick();
+  const events = new StoreEvents(store);
+  const served = serveLocal({ api: linksApi(store, events), assets }, { port: options.port });
+  const given = options.live === false ? null : (options.live ?? {});
+  const live = given
+    ? new Live(store, {
+        ...given,
+        onRound: (round) => {
+          events.check();
+          given.onRound?.(round);
+        },
+      })
+    : null;
   return {
     ...served,
+    events,
+    live,
     stop() {
-      stopped = true;
-      if (timer) clearInterval(timer);
       served.stop();
+      void live?.stop();
     },
-    stopIndexing() {
-      stopped = true;
-      if (timer) clearInterval(timer);
+    async close() {
+      served.stop();
+      await live?.stop();
     },
   };
 }

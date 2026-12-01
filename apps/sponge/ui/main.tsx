@@ -188,6 +188,12 @@ function App() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  /** The store changed while the person was reading further down; shown as a button. */
+  const [newer, setNewer] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  const readingRef = useRef(false);
+  readingRef.current = expanded !== null;
+  useEffect(() => setNewer(false), [tick]);
   const viewBeforeSearch = useRef<View | null>(null);
   const lastSearch = useRef<{ sig: string; id: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -230,13 +236,52 @@ function App() {
     setSelectedKey(null);
   }, [view, by, kind, query]);
 
+  // Read again when the store changes, while the page is visible: the server says when, over a
+  // stream of events, and showing the page again reads what changed while it was hidden. While
+  // the list is scrolled down or a row is open, new links wait behind a button instead of moving
+  // the rows being read.
   useEffect(() => {
-    const refresh = () => document.visibilityState === "visible" && setTick((n) => n + 1);
-    const timer = setInterval(refresh, 30_000);
-    window.addEventListener("focus", refresh);
+    let source: EventSource | null = null;
+    const refresh = () => {
+      setNewer(false);
+      setTick((n) => n + 1);
+    };
+    const changed = () => {
+      if ((mainRef.current?.scrollTop ?? 0) > 40 || readingRef.current) setNewer(true);
+      else refresh();
+    };
+    const connect = () => {
+      if (source) return;
+      const opened = new EventSource("api/events");
+      let first = true;
+      opened.addEventListener("change", (event) => {
+        try {
+          if (JSON.parse((event as MessageEvent<string>).data).links) changed();
+        } catch {
+          // not a change this page knows
+        }
+      });
+      // The stream dropped and came back (the server restarted, or the Mac slept): read what was missed.
+      opened.addEventListener("open", () => {
+        if (!first) changed();
+        first = false;
+      });
+      source = opened;
+    };
+    const disconnect = () => {
+      source?.close();
+      source = null;
+    };
+    const visibility = () => {
+      if (document.visibilityState !== "visible") return disconnect();
+      changed();
+      connect();
+    };
+    if (document.visibilityState === "visible") connect();
+    document.addEventListener("visibilitychange", visibility);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", visibility);
+      disconnect();
     };
   }, []);
 
@@ -384,7 +429,29 @@ function App() {
           </div>
         </div>
       </header>
-      <main>
+      <main
+        ref={mainRef}
+        onScroll={(e) => {
+          if (newer && !expanded && e.currentTarget.scrollTop <= 40) {
+            setNewer(false);
+            setTick((n) => n + 1);
+          }
+        }}
+      >
+        {newer && (
+          <button
+            type="button"
+            className="c-button newer"
+            onClick={() => {
+              mainRef.current?.scrollTo({ top: 0 });
+              setExpanded(null);
+              setNewer(false);
+              setTick((n) => n + 1);
+            }}
+          >
+            Show newer links
+          </button>
+        )}
         {error && <p className="banner">{error}</p>}
         {data && hits.length === 0 && (
           <div className="empty">

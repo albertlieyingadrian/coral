@@ -17,9 +17,18 @@ import { extname, join, normalize, sep } from "node:path";
 /** Built page files by path, such as `index.html` and `app.js`, for a program that carries its page inside it. */
 export type Assets = Readonly<Record<string, Uint8Array<ArrayBuffer>>>;
 
+/** What a call can ask of the server that answers it. */
+export interface CallContext {
+  /**
+   * Keep this request open while it sends nothing, such as a stream of events. Otherwise the
+   * connection closes once it has been quiet for the server's idle timeout, 10 seconds by default.
+   */
+  keepOpen(): void;
+}
+
 export interface LocalApp {
   /** Handle an API call; `path` is relative to the secret prefix, e.g. `/api/links`. Return null for 404. */
-  api(request: Request, path: string, url: URL): Response | null | Promise<Response | null>;
+  api(request: Request, path: string, url: URL, context: CallContext): Response | null | Promise<Response | null>;
   /** The built page served at the prefix, as a folder or as files in memory; `index.html` answers `/`. */
   assets?: string | Assets;
 }
@@ -29,6 +38,8 @@ export interface ServeOptions {
   /** The secret path segment; a random one by default. */
   secret?: string;
   csp?: string;
+  /** Seconds a quiet connection stays open, 10 by default. A call that sends nothing for longer uses `keepOpen`. */
+  idleTimeout?: number;
 }
 
 export const DEFAULT_CSP =
@@ -78,7 +89,8 @@ export function serveLocal(app: LocalApp, options: ServeOptions = {}): Served {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
-    async fetch(request) {
+    idleTimeout: options.idleTimeout ?? 10,
+    async fetch(request, server) {
       const url = new URL(request.url);
       const host = request.headers.get("host") ?? "";
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return deny(403);
@@ -94,7 +106,7 @@ export function serveLocal(app: LocalApp, options: ServeOptions = {}): Served {
         if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return deny(403);
       }
       if (path.startsWith("/api/")) {
-        const response = await app.api(request, path, url);
+        const response = await app.api(request, path, url, { keepOpen: () => server.timeout(request, 0) });
         if (!response) return deny(404);
         const out = new Response(response.body, { status: response.status, headers: headers(csp) });
         response.headers.forEach((value, key) => out.headers.set(key, value));

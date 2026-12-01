@@ -97,6 +97,42 @@ describe("the local server", () => {
     for (const path of ["../outside.txt", "..%2foutside.txt", "%2e%2e/outside.txt", "..%252foutside.txt"])
       expect((await raw(port, [`GET /${secret}/${path} HTTP/1.1`, host])).status).not.toBe(200);
   });
+
+  test("keeps a quiet stream open when the call asks, and closes one that doesn't", async () => {
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const held: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const streams = serveLocal(
+      {
+        assets,
+        api: (_request, path, _url, context) => {
+          if (path !== "/api/held" && path !== "/api/quiet") return null;
+          if (path === "/api/held") context.keepOpen();
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encode("retry: 2000\n\n"));
+              if (path === "/api/held") held.push(controller);
+            },
+          });
+          return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+        },
+      },
+      { idleTimeout: 1 },
+    );
+    try {
+      const base = `http://127.0.0.1:${streams.port}/${streams.secret}`;
+      const kept = (await fetch(`${base}/api/held`)).body!.getReader();
+      const quiet = (await fetch(`${base}/api/quiet`)).body!.getReader();
+      await kept.read();
+      await quiet.read();
+      // Sending nothing, the plain call is cut after the idle timeout (a few seconds at 1)...
+      expect(await quiet.read().then((r) => r.done, () => true)).toBe(true);
+      // ...while the one that asked still delivers.
+      held[0]!.enqueue(encode("event: change\ndata: {}\n\n"));
+      expect(new TextDecoder().decode((await kept.read()).value)).toBe("event: change\ndata: {}\n\n");
+    } finally {
+      streams.stop();
+    }
+  }, 15_000);
 });
 
 describe("the links API", () => {

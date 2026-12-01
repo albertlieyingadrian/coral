@@ -170,7 +170,7 @@ Oh.app keeps one helper process and draws tabs.
 
 Any other address opens in the default browser, as today. Only a visible tab holds a web view; a tab hidden for 10 minutes gives its web view back and reloads when it is selected.
 
-**Events.** `oh-sponge serve --json` prints one line with its address today. It goes on to print one JSON line per event: `attention` (the count of new posts and the latest title), and `open` and `close` (a tab an agent asked for). Oh.app reads them from the pipe it already holds. Closing the program's input still stops it.
+**Events.** `oh-sponge serve --json` prints its address on the first line, as before, then one JSON line per event. `attention` comes at once and again whenever it changes: how many posts are new, the newest one's title and OH session, and how many are new from each OH session. `open` and `close` name a tab an agent asked for; a request counts only within 2 minutes of its post, so a late one never pops up. Oh.app reads them from the pipe it already holds. Closing the program's input still stops it.
 
 **Who may open the panel.** `post --open` and `oh-sponge open` show the tab at once only when the post comes from the session the person has selected, or when the panel is already open. From any other session the post counts as new and nothing moves. A setting turns this off.
 
@@ -217,14 +217,23 @@ The first step ships the contract and the runtime path, with Sponge and one exam
 |---|---|---|
 | Sponge never used | no process, no web view, one folder watch | a host test |
 | the helper is idle | no CPU between events, under 60 MB | measured on a made-up history |
-| a transcript changes | indexed within 5 s, reading only the folders that changed | a test |
+| a transcript changes | indexed within 5 s, reading only what changed; within 60 s for one quiet for 15 minutes whose event was lost | a test |
 | a post arrives | in the list and in the count within 1 s | a test |
 | the panel is shown and nothing is new | under 2 ms of main-thread time in 30 s (1.1 ms today) | the host's probe |
 | the first web view | never waits on the main thread for macOS (Oh.app #495) | a host test |
 | `brief` | under 100 ms on a 60 MB store | a test |
 | the store | rows under 60 MB, files under 500 MB | `report` |
 
-The 20-second and 30-second polls go. The helper watches the transcript folders, the drop folder and the store's write-ahead log, and the page listens on one event stream while it is visible. macOS sometimes reports two changes in a folder as one (measured), so an event means "look at this folder", and a full pass still runs every 10 minutes.
+The 20-second and 30-second polls are gone. The helper watches each transcript folder with everything under it, each drop folder, and the store's write-ahead log, which every other program's write appends to. The page keeps one event stream open while it is visible. Posts reach it at once and new links at most every 5 seconds, and while the person is scrolled down or reading a row, new links wait behind a "Show newer links" button.
+
+Bun's watcher on macOS can report several changes as one and name only one of them, even when they were in different folders (measured with Bun 1.3.14). So an event is a hint, never the whole list:
+
+- each round reads the folders that events named, and checks every transcript that changed in the last 15 minutes, which is where sessions are writing;
+- 5 seconds after an event, every known folder's time is checked, which finds new transcripts (about 4 ms for 900 folders);
+- 60 seconds after an event, every transcript is checked (about 40 ms for 5,000), which finds an older one that grew while its event was lost;
+- every 10 minutes a full pass also finds new folders, takes in the drop folders and prunes.
+
+A backlog, such as the first reading of two weeks of transcripts, is read newest first in turns of up to 4 seconds with as long a rest after each, so it never takes more than half of one core. On the owner's Mac, watching all 15 transcript folders costs about 8 MB, and about 1 ms of CPU a second while sessions write.
 
 ## The trial
 

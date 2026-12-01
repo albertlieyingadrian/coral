@@ -567,16 +567,25 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       const { serveLinks } = await import("./server.ts");
       const config = loadConfig();
       const served = await serveLinks(store, {
-        port: option("port") ? Number(option("port")) : undefined, assets: options.assets,
-        index: { sinceMs: Date.now() - config.backfillDays * 864e5 }, drop: access.folders,
+        port: option("port") ? Number(option("port")) : undefined,
+        assets: options.assets,
+        live: {
+          sinceMs: () => Date.now() - config.backfillDays * 864e5,
+          drop: access.folders,
+          storeFile: DB_PATH,
+          onError: (where, error) => console.error(`${where}:`, error instanceof Error ? error.message : error),
+        },
       });
-      if (flag("json")) console.log(JSON.stringify({ url: served.url, port: served.port }));
-      else console.log(`Sponge is at ${served.url}\nStop with Control-C.`);
+      if (flag("json")) {
+        // One JSON object per line. The first gives the address; the rest are events, for OH.
+        const line = (value: object) => console.log(JSON.stringify(value));
+        line({ url: served.url, port: served.port });
+        line({ event: "attention", ...served.events.attention() });
+        served.events.onAttention((attention) => line({ event: "attention", ...attention }));
+        served.events.onOpen((request) => line({ event: "open", ...request }));
+      } else console.log(`Sponge is at ${served.url}\nStop with Control-C.`);
       await new Promise<void>((resolve) => {
-        const stop = () => {
-          served.stop();
-          resolve();
-        };
+        const stop = () => void served.close().then(resolve, resolve);
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
         process.stdin.on("end", () => flag("json") && stop()); // a parent that started us with --json stops us by closing stdin

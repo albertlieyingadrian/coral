@@ -27,13 +27,21 @@ describe("a compiled oh-sponge", () => {
 
     const child = Bun.spawn([outfile, "serve", "--json"], { env, cwd: dir, stdin: "pipe", stdout: "pipe" });
     const reader = child.stdout.getReader();
-    let line = "";
-    while (!line.includes("\n")) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      line += new TextDecoder().decode(value);
-    }
-    const { url } = JSON.parse(line);
+    let buffer = "";
+    // One JSON value a line: the address first, then events.
+    const nextLine = async (): Promise<Record<string, unknown>> => {
+      while (!buffer.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("serve stopped");
+        buffer += new TextDecoder().decode(value);
+      }
+      const end = buffer.indexOf("\n");
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      return JSON.parse(line);
+    };
+    const { url } = (await nextLine()) as { url: string };
+    expect(await nextLine()).toMatchObject({ event: "attention", new: 0 });
     expect(await fetch(url).then((r) => r.text())).toContain("<title>Sponge</title>");
     expect((await fetch(`${url}app.js`)).headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect((await fetch(`${url}nope.js`)).status).toBe(404);

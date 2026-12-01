@@ -150,6 +150,14 @@ function usable(folder: string, create: boolean): boolean {
   }
 }
 
+/**
+ * The drop folders that can be used now, making any that are missing the way `putRecord` would.
+ * A program that takes records in watches these, so a record is noticed as it arrives.
+ */
+export function usableDropFolders(folders: string[]): string[] {
+  return folders.filter((folder) => usable(folder, true));
+}
+
 /** A path inside a record: plain names joined by `/`, nothing that climbs out or hides. */
 export function safeRelativePath(path: unknown): path is string {
   if (typeof path !== "string" || !path || path.length > 240 || path.includes("\\") || path.includes("\0")) return false;
