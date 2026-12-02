@@ -241,7 +241,7 @@ The contract and the runtime are in this repository, with [examples/checklist](.
 | When | Budget | Checked by |
 |---|---|---|
 | Sponge never used | no process, no web view, and a watch on four folders at most, none on what is under them | a host test |
-| the helper is idle | no CPU between events, and under 60 MB of footprint, the memory Activity Monitor shows (22 to 29 MB, also just after a catch-up prune or a rebuild, while RSS stays up to 190 MB for about a minute) | measured on a made-up history and a 160 MB made-up store |
+| the helper is idle | no CPU between events, and under 60 MB of footprint, the memory Activity Monitor shows: 22 to 29 MB, also just after a catch-up prune or a rebuild, and 39 to 44 MB just after taking in 3,000 transcripts while it built the search index again and pruned. RSS stays higher for a while, up to 190 MB | measured on a made-up history and a 160 MB made-up store |
 | a transcript changes | indexed within 5 s, reading only what changed; within 60 s for one quiet for 15 minutes whose event was lost | a test |
 | a post arrives | in the list and in the count within 1 s | a test |
 | the panel is shown and nothing is new | under 2 ms of main-thread time in 30 s (1.1 ms today) | the host's probe |
@@ -254,7 +254,7 @@ The contract and the runtime are in this repository, with [examples/checklist](.
 | a prune catches up on weeks | 150,000 sightings in under 30 s (18.7 s from the command line, 19.6 s in the helper), under 150 MB at its peak (102 and 126 MB) | measured on a 160 MB made-up store |
 | an app's tab opens | its page shows within 300 ms (its data arrives 55 ms into a cold load, 8 to 14 ms warm) | the browser's own timings, on the release build |
 | `oh-sponge app call` | under 200 ms (95 to 148 ms) | measured on the release build |
-| an app is open | under 150 MB at its peak (90 to 94 MB over 200 writes in a row), under 80 MB once settled (46 MB), and no timers of its own between calls | measured on the example, on the release build |
+| an app is open | under 150 MB at its peak (up to 101 MB of RSS over 200 writes in a row and just after), under 80 MB of footprint once settled (43 to 44 MB, while RSS stays at 63 to 101 MB), and no timers of its own between calls | measured on the example, on the release build |
 
 For you is three queries, and each reads only covering indexes. Keeps coming up has an index of its own, over agents' sends outside subagents.
 
@@ -266,6 +266,8 @@ A prune, and upkeep after new rules, settings or SQLite, go in steps, each its o
 - Programs rest with `Bun.sleep`. In a program macOS runs in the background, as it runs agents' commands, `Bun.sleepSync` slept 245 ms when asked for 100.
 
 About one step in seven ends by copying the log into the store, which takes 50 to 200 ms more. The store isn't held while it does, but the helper answers only after it. The step that drops the old search index before it is built again takes about 120 ms.
+
+A prune can find the search index lacking sightings the store has. FTS5 refuses to take out more words than it holds, and calls the store malformed. Sponge puts each sighting into the index in the same transaction as into the store, so a store it wrote shouldn't get there, but one put together another way can: the made-up store did until it said its index wasn't built. The index is derived from the sightings, so the prune builds it again in steps, as after a new SQLite, and goes on, once a prune. `stats` counts each time as `searchIndexRepairs`. Before, a change to the owner's settings built the index again too, which hid this.
 
 Each program reads the owner's settings (`~/.config/oh/sponge.json`) when it opens the store. After that file is edited, the helper keeps the settings it started with until it starts again, and can't go on with upkeep that a program with the new settings began. Until then that upkeep goes on only in the programs that open the store, 100 ms each, and the helper's prunes wait for it. Reading the file again when it changes would close this.
 

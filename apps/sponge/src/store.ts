@@ -972,11 +972,34 @@ export class LinksStore {
    * links that left are counted as each one goes. A dry run takes every step in one transaction
    * and rolls it back. Stopping between steps leaves a store as consistent as any step does: what
    * is left goes in the next prune.
+   *
+   * Told to take out more words than its index holds, FTS5 refuses with SQLITE_CORRUPT_VTAB
+   * ("database disk image is malformed"): the index lacks sightings the store has. It is derived
+   * from them, so the prune builds it again, in steps as for a new SQLite, and goes on; `stats`
+   * counts each time (searchIndexRepairs). Once a prune: a refusal after that is thrown.
    */
   private *pruneSteps(now: Date, dryRun: boolean): Generator<void, PruneResult, void> {
+    // What the steps that went in took. A step that fails is rolled back and adds nothing.
+    const removed = { sightings: 0, links: 0 };
+    try {
+      return yield* this.pruneStepsOnce(now, dryRun, removed);
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== "SQLITE_CORRUPT_VTAB") throw error;
+    }
+    write(this.db, () => {
+      this.setMeta("reindex", JSON.stringify({ version: this.searchVersion, until: null, after: 0 } satisfies ReindexProgress));
+      this.addToCounter("search_index_repairs");
+    });
+    // A dry run's steps were rolled back with it, so it counts them again.
+    if (dryRun) Object.assign(removed, { sightings: 0, links: 0 });
+    yield* this.upkeepSteps();
+    return yield* this.pruneStepsOnce(now, dryRun, removed);
+  }
+
+  private *pruneStepsOnce(now: Date, dryRun: boolean, removed: { sightings: number; links: number }): Generator<void, PruneResult, void> {
     // Upkeep first: a prune goes by the tiers, and takes words out of the search index as they went in.
     if (!dryRun) yield* this.upkeepSteps();
-    if (!this.readyToPrune()) return { sightings: 0, links: 0, searches: 0, posts: 0, postFiles: 0, postBytes: 0, uses: 0, waitedFor: "upkeep" };
+    if (!this.readyToPrune()) return { ...removed, searches: 0, posts: 0, postFiles: 0, postBytes: 0, uses: 0, waitedFor: "upkeep" };
     const r = this.retention;
     const work = cutoff(now, r.workDays);
     const research = cutoff(now, r.researchDays);
@@ -996,34 +1019,36 @@ export class LinksStore {
       const dropSighting = this.db.query("DELETE FROM sightings WHERE rowid = ?");
       const dropSightingText = this.db.query("INSERT INTO sightings_fts (sightings_fts, rowid, title, address, context) VALUES ('delete', ?, ?, ?, ?)");
       const hasLink = this.db.query("SELECT 1 FROM links WHERE key = ?");
-      let sightings = 0;
-      let links = 0;
-      for (let first = true, done = false; !done; first = false) {
+      for (let first = true; ; first = false) {
         if (!first && !dryRun) yield;
-        done = step(() => {
+        const took = step(() => {
           let seeds = oldest.all("work", work) as { key: string }[];
           if (!seeds.length) seeds = oldest.all("research", research) as { key: string }[];
-          if (!seeds.length) return true;
+          if (!seeds.length) return null;
+          const taken = { sightings: 0, links: 0 };
           takeFor([...new Set(seeds.map((g) => g.key))], Infinity, this.stepMs, (key) => {
             const rows = expiredOf.all(key, latest, work, research) as { rowid: number; url: string; label: string | null; note: string | null; context: string | null }[];
             for (const g of rows) {
               dropSighting.run(g.rowid);
               dropSightingText.run(g.rowid, ...searchText(g));
             }
-            sightings += rows.length;
+            taken.sightings += rows.length;
             const had = hasLink.get(key) !== null;
             this.recompute(key);
-            if (had && hasLink.get(key) === null) links++;
+            if (had && hasLink.get(key) === null) taken.links++;
           });
-          return false;
+          return taken;
         });
+        if (!took) break;
+        removed.sightings += took.sightings;
+        removed.links += took.links;
       }
       // The search index keeps a deleted row's words until a merge reaches its oldest segment.
       // 'merge' with a negative count starts a merge of every segment and positive counts go on
       // with it, until a step changes fewer than two rows (the FTS5 manual): the index ends as
       // 'optimize' leaves it, without the store held for the whole of it.
       let compacted = false;
-      if (sightings && !dryRun) {
+      if (removed.sightings && !dryRun) {
         const last = Date.parse(this.metaValue("compacted_at") ?? "");
         if (!(now.getTime() - last < COMPACT_EVERY_MS && last <= now.getTime())) {
           const merge = this.db.query("INSERT INTO sightings_fts (sightings_fts, rank) VALUES ('merge', ?)");
@@ -1059,7 +1084,7 @@ export class LinksStore {
         }
       }
       const p = last.posts;
-      return { sightings, links, searches: last.searches, posts: p.posts, postFiles: p.files, postBytes: p.bytes, uses: p.uses };
+      return { ...removed, searches: last.searches, posts: p.posts, postFiles: p.files, postBytes: p.bytes, uses: p.uses };
     } catch (error) {
       if (this.db.inTransaction) this.db.exec("ROLLBACK");
       throw error;
@@ -1288,7 +1313,7 @@ export class LinksStore {
 
   stats(): {
     sightings: number; tiers: Record<Tier, number>; links: number; readingList: number; sessions: number; files: number; marks: number; searches: number; feedback: number;
-    posts: ReturnType<PostStore["stats"]>; handedIn: { taken: number; refused: number; lastRefused: string | null };
+    posts: ReturnType<PostStore["stats"]>; searchIndexRepairs: number; handedIn: { taken: number; refused: number; lastRefused: string | null };
   } {
     const one = (sql: string) => (this.db.query(sql).get() as { n: number }).n;
     const tiers = Object.fromEntries(TIERS.map((t) => [t, 0])) as Record<Tier, number>;
@@ -1304,6 +1329,8 @@ export class LinksStore {
       searches: one("SELECT count(*) AS n FROM searches"),
       feedback: one("SELECT count(*) AS n FROM feedback"),
       posts: this.posts.stats(),
+      // Times a prune found the search index out of step with the sightings and built it again.
+      searchIndexRepairs: this.counter("search_index_repairs"),
       // Records sessions that could not write the store handed in (records.ts).
       handedIn: { taken: this.counter("handed_in"), refused: this.counter("refused"), lastRefused: this.remark("refused") },
     };

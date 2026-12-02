@@ -193,6 +193,46 @@ describe("pruning", () => {
     stopped.close();
   }, 30_000);
 
+  test("a search index that lacks sightings is built again, and the prune goes on to the same end", async () => {
+    const once = bulkStore("once");
+    const expected = once.prune({ now: later(31) });
+    expect(once.stats().searchIndexRepairs).toBe(0);
+    // An index without the rows its store has, as when a store is put together without it: FTS5
+    // refuses the first words a prune takes out (SQLITE_CORRUPT_VTAB, "malformed").
+    const emptyIndex = (store: LinksStore) => store.db.exec("INSERT INTO sightings_fts (sightings_fts) VALUES ('delete-all')");
+
+    const dry = bulkStore("dry");
+    emptyIndex(dry);
+    expect(dry.prune({ now: later(31), dryRun: true })).toEqual(expected);
+    expect(dry.prune({ now: later(31) })).toEqual(expected);
+    expect(rows(dry)).toEqual(rows(once));
+    expect(dry.stats().searchIndexRepairs).toBe(1);
+
+    // Part way through a prune the helper takes: what the steps before took is counted once.
+    const midway = bulkStore("midway");
+    let steps = 0;
+    const stopped = () => {
+      if (++steps === 2) emptyIndex(midway);
+      return false;
+    };
+    expect(await midway.pruneGently({ now: later(31), stopped })).toEqual(expected);
+    expect(rows(midway)).toEqual(rows(once));
+    expect(midway.stats().searchIndexRepairs).toBe(1);
+
+    // Refused again after the index was built again: something else is wrong, and the prune says so.
+    const again = bulkStore("again");
+    emptyIndex(again);
+    let rebuilt = false;
+    const breakIt = () => {
+      if (again.stats().searchIndexRepairs && !again.upkeepDue()) rebuilt = true;
+      if (rebuilt) emptyIndex(again);
+      return false;
+    };
+    await expect(again.pruneGently({ now: later(31), stopped: breakIt })).rejects.toThrow("malformed");
+    expect(again.stats().searchIndexRepairs).toBe(1);
+    for (const s of [once, dry, midway, again]) s.close();
+  }, 30_000);
+
   test("a whole prune lets the log grow while it runs and copies it into the store at the end, stopped or not", async () => {
     const store = bulkStore("log");
     const pages = () => (store.db.query("PRAGMA wal_autocheckpoint").get() as { wal_autocheckpoint: number }).wal_autocheckpoint;

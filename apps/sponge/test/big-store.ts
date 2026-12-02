@@ -1,7 +1,8 @@
 /**
  * A large made-up store for timing: 160,000 sightings over two months from 60 folders, 40,000
- * links, 1,760 notes, 3,150 posts and 6,600 feedback rows, without the search index. The same on
- * every run.
+ * links, 1,760 notes, 3,150 posts and 6,600 feedback rows. The same on every run. To build quickly
+ * it leaves out each sighting's tier and the search index, and says so, as a store does after a new
+ * SQLite: a program that writes to it makes both first, in steps.
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -95,6 +96,8 @@ export function buildBigStore(dir: string, path: string): string {
     for (let i = 0; i < 600; i++) feedback.run(`fh${i}`, ago(rand(60 * 24) * 36e5), "opened", JSON.stringify([`https://site-${rand(400)}.example.com/articles/${rand(40_000)}`]), "human", "panel");
   })();
   store.posts.rebuildThreads();
+  // The index it opened with is empty, so it is not the one these sightings need.
+  db.run("DELETE FROM meta WHERE name = 'search_index'");
   db.run("PRAGMA wal_checkpoint(TRUNCATE)");
   store.close();
   return join(dir, "wt", "widgets-1");
