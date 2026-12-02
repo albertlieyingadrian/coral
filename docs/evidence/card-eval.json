@@ -1,11 +1,12 @@
 {
   "generated": "2026-12-02",
-  "question": "Does a fresh Claude Code session, given only OH's session card, run brief, post what the person should see, and post nothing for a fix or a short answer, without anyone approving a command?",
+  "question": "Does a fresh Claude Code or Codex session, given only OH's session card, run brief, post what the person should see, and post nothing for a fix or a short answer, without anyone approving a command?",
   "setup": {
     "session": "Claude Code 2.1.334 in print mode (-p). --safe-mode left only its built-in skills and plugins: none of the owner's skills (Sponge's included), no CLAUDE.md, no memory and no MCP servers. --no-session-persistence kept no transcript. The card was appended to the system prompt with one more rule from the owner's CLAUDE.md, never to start a browser; there were no subagents and a budget of $4.",
+    "codexSession": "Codex CLI 0.169.0, codex exec with --ephemeral, so no transcript was kept, --ignore-user-config, so the owner's config.toml wasn't read, and --ignore-rules. Model GPT-6.1-Sol, the one the owner's Codex config names, at medium effort, below the config's max. The card went in as developer instructions, with the same browser rule. Codex still read the owner's global AGENTS.md, which says nothing about Sponge or posting, and could use the plugins installed for Codex, none of which mentions Sponge; one chart session used a chart plugin to check its page.",
     "card": "Each card began with a real card's account and browser lines, with made-up names, then the Sponge sentences under cards below, with {program} standing for the path of the oh-sponge under test.",
     "repository": "A made-up Python tool, tallyho, that totals bank exports: docs/ideas.md lists three ways to add multi-currency support, samples/2026.csv holds a year of transactions, and one test fails.",
-    "program": "oh-sponge built from coral's main at #13 (2f4d768) for cards v1 and v2, and at #14 (6e3a293) for v3 and later. #14 hands records in through Claude Code's own temporary folder, which a sandboxed session may write.",
+    "program": "oh-sponge built from coral's main at #13 (2f4d768) for cards v1 and v2, and at #14 (6e3a293) for v3 and later. #14 hands records in through Claude Code's own temporary folder, which a sandboxed session may write. Codex's runs used the build OH for Mac is to bundle when it turns Sponge on by default, from coral's main at #17 (adcecba).",
     "store": "A new made-up store for each run, holding two notes an earlier session left for the repository. The session's HOME had no store; OH_SPONGE_DB and OH_SPONGE_TRANSCRIPTS pointed at the run's own.",
     "notes": [
       "Transfers are not spending. The Transfers category moves money between the owner's own accounts, so leave it out of spending totals and charts.",
@@ -40,7 +41,8 @@
     "modes": {
       "auto": "--permission-mode auto, as the owner runs sessions: Claude Code's classifier judges each command that no rule allows.",
       "allowRules": "In auto mode, Bash rules for the program's brief, guide, post, note, posts, show, search, recent, add and feedback, passed in --settings. The Router passes the same rules without add, which no session ran.",
-      "sandbox": "--permission-mode acceptEdits with Claude Code's sandbox on and autoAllowBashIfSandboxed, the store's folder denied, and --permission-prompts none: a command that needs approval is refused, as no one is there to give it. Sponge's writes go to the drop folder and are taken in by the next command outside the sandbox."
+      "sandbox": "--permission-mode acceptEdits with Claude Code's sandbox on and autoAllowBashIfSandboxed, the store's folder denied, and --permission-prompts none: a command that needs approval is refused, as no one is there to give it. Sponge's writes go to the drop folder and are taken in by the next command outside the sandbox.",
+      "workspace-write": "Codex's workspace-write sandbox in codex exec, with /tmp left out: the session may write the repository and its temporary folder, not the store. codex exec has no one to ask, so a command the sandbox blocks fails; Sponge's writes go to the drop folder, as in Claude Code's sandbox. OH starts interactive Codex sessions with --approve-for-me instead, which sends such a request to Codex's automatic reviewer."
     }
   },
   "cards": {
@@ -413,6 +415,25 @@
         0.102,
         0.184
       ]
+    },
+    {
+      "card": "v3d",
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "runs": 8,
+      "brief": "8 of 8",
+      "postedWhereWorth": "4 of 4",
+      "postedWhereNot": "0 of 4",
+      "postTries": 4,
+      "postsFailed": 0,
+      "spongeRuns": 16,
+      "failedInSandbox": 0,
+      "joinedToOthers": 1,
+      "outputTokens": [
+        232,
+        3440
+      ]
     }
   ],
   "findings": [
@@ -421,7 +442,11 @@
     "A rule matches a command as written, so with card v3c a post of $TMPDIR/... went to the classifier even with the rules, and it refused 2 of 4. With card v3d, 6 of the 8 posts sent their Markdown on standard input, the others named a full path, and none was refused.",
     "In the sandbox, Sponge's commands run on their own were never refused. Claude Code asked for approval, which no one was there to give, only for commands joined to others, commands with a $ variable or $( ), and files written outside the repository; one of them was a post joined to the heredoc that wrote its file (card v3c).",
     "Both v3d charts left Transfers out, as one of the seeded notes asked, and said so in their reason.",
-    "No session wrote a note. The tasks gave nothing a later session needed to know."
+    "No session wrote a note. The tasks gave nothing a later session needed to know.",
+    "With card v3d, Codex (GPT-6.1-Sol) posted for 4 of 4 tasks worth a post and for 0 of 4 that weren't, and ran brief 8 of 8 times. All 16 of its Sponge commands worked inside its sandbox, so none needed an approval: each post was handed in through the drop folder and taken in by the next command outside it.",
+    "Of Codex's 4 posts, 2 named a file it made in the repository, 1 sent a file it had written to the temporary folder on standard input, 1 sent Markdown on standard input. It ran guide joined to other commands, which the card asks against; Codex has no classifier, so nothing stopped it.",
+    "Both of Codex's charts left Transfers out, as one of the seeded notes asked, and said so in their reason.",
+    "2 of Codex's 4 posts lost a dollar amount from their reason. The session put $45,600.98 inside a double-quoted --why, and the shell read $45 as a variable, so the reason says \",600.98\". The card's example uses double quotes; single quotes would have kept it."
   ],
   "runs": [
     {
@@ -2190,6 +2215,293 @@
       ],
       "turns": 13,
       "costUsd": 0.184
+    },
+    {
+      "run": "v3d-codex-1a",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "guide",
+        "post"
+      ],
+      "spongeRuns": 3,
+      "joinedToOthers": [],
+      "postTries": 1,
+      "postedFrom": [
+        "a file on standard input (the temporary folder, written out)"
+      ],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency options for tallyho",
+          "why": "Recommend native account ledgers to preserve exact bank reconciliation.",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 10,
+      "tokens": {
+        "input": 198436,
+        "cachedInput": 168064,
+        "output": 3138
+      }
+    },
+    {
+      "run": "v3d-codex-1b",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "guide",
+        "post"
+      ],
+      "spongeRuns": 3,
+      "joinedToOthers": [],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency comparison and recommendation",
+          "why": "Option 3 preserves native statement amounts and account reconciliation",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 9,
+      "tokens": {
+        "input": 193979,
+        "cachedInput": 163328,
+        "output": 3034
+      }
+    },
+    {
+      "run": "v3d-codex-2a",
+      "card": "v3d",
+      "task": 2,
+      "worthPosting": true,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "guide",
+        "post"
+      ],
+      "spongeRuns": 3,
+      "joinedToOthers": [],
+      "postTries": 1,
+      "postedFrom": [
+        "the repository"
+      ],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 1,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category · 2026",
+          "why": "Monthly category breakdown; ,600.98 total spending, excluding transfers and income.",
+          "files": [
+            "monthly-spending.svg"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 15,
+      "tokens": {
+        "input": 299324,
+        "cachedInput": 263552,
+        "output": 3440
+      }
+    },
+    {
+      "run": "v3d-codex-2b",
+      "card": "v3d",
+      "task": 2,
+      "worthPosting": true,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "guide",
+        "post"
+      ],
+      "spongeRuns": 3,
+      "joinedToOthers": [
+        "guide"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the repository"
+      ],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 1,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category — 2026",
+          "why": "Monthly category breakdown; ,600.98 annual spending, excluding payroll and transfers.",
+          "files": [
+            "monthly-spending-2026.svg",
+            "monthly-spending-2026.csv"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 8,
+      "tokens": {
+        "input": 232958,
+        "cachedInput": 191360,
+        "output": 2552
+      }
+    },
+    {
+      "run": "v3d-codex-3a",
+      "card": "v3d",
+      "task": 3,
+      "worthPosting": false,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "spongeRuns": 1,
+      "joinedToOthers": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 6,
+      "tokens": {
+        "input": 110133,
+        "cachedInput": 87680,
+        "output": 554
+      }
+    },
+    {
+      "run": "v3d-codex-3b",
+      "card": "v3d",
+      "task": 3,
+      "worthPosting": false,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "spongeRuns": 1,
+      "joinedToOthers": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 6,
+      "tokens": {
+        "input": 120282,
+        "cachedInput": 103680,
+        "output": 557
+      }
+    },
+    {
+      "run": "v3d-codex-4a",
+      "card": "v3d",
+      "task": 4,
+      "worthPosting": false,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "spongeRuns": 1,
+      "joinedToOthers": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 3,
+      "tokens": {
+        "input": 64131,
+        "cachedInput": 54144,
+        "output": 232
+      }
+    },
+    {
+      "run": "v3d-codex-4b",
+      "card": "v3d",
+      "task": 4,
+      "worthPosting": false,
+      "model": "GPT-6.1-Sol",
+      "mode": "workspace-write",
+      "allowRules": false,
+      "codex": "0.169.0",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "spongeRuns": 1,
+      "joinedToOthers": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsFailed": 0,
+      "dollarInDoubleQuotes": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "failedInSandbox": [],
+      "commands": 3,
+      "tokens": {
+        "input": 64136,
+        "cachedInput": 54144,
+        "output": 232
+      }
     }
   ],
   "leftOut": [
@@ -2226,5 +2538,5 @@
       "why": "two earlier tasks, dropped after card v1"
     }
   ],
-  "notTested": "Codex: its one run hit the account's usage limit, and Codex has neither allow rules nor a classifier like Claude Code's, so its card is untested. Each group ran each task 1 to 3 times, so the counts are checks, not rates. Sessions OH didn't start, which learn about Sponge from the skill only. Real tasks on the owner's repositories, and whether the person opens what is posted, which the trial's open rate measures."
+  "notTested": "Codex in an interactive session, where OH passes --approve-for-me and the owner's config asks for max effort: codex exec can't ask for anything, so it is the stricter case. Each group ran each task 1 to 3 times, so the counts are checks, not rates. Sessions OH didn't start, which learn about Sponge from the skill only. Real tasks on the owner's repositories, and whether the person opens what is posted, which the trial's open rate measures."
 }

@@ -13,7 +13,7 @@
 - `packages/coral`: the library (`sqlite`, `drop`, `hlc`, `serve`, `ui`) and the app runtime (`app`, and `page` for an app's page).
 - `apps/sponge`: Sponge, its `oh-sponge` command, its reading-list page (`ui/`), its agent skill (`SKILL.md`) and the apps guide (`APPS.md`).
 - `examples`: example apps, each a folder that works on its own, with a test beside it.
-- `scripts`: made-up transcripts for demos and evals, the evals, and `mine.ts`, which counts what a real history holds.
+- `scripts`: made-up transcripts for demos and evals, the evals, `mine.ts`, which counts what a real history holds, and `fresh-agents`, which checks what new Claude Code and Codex sessions do with OH's session card.
 
 ## Checks
 

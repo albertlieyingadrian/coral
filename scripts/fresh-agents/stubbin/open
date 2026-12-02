@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for open(1) in test sessions: records the call and opens nothing.
+printf "%s\n" "$*" >> "${OPEN_LOG:-/dev/null}"
