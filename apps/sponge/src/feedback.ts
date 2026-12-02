@@ -1,13 +1,13 @@
 /**
- * What agents and people say about Sponge, and how the trial is going.
+ * What agents and people say about Board, and how the trial is going.
  *
- * Every search and list run through `oh-sponge` gets a short id and is kept with the results it
+ * Every search and list run through `oh-board` gets a short id and is kept with the results it
  * showed. Afterwards the agent says which result was what it needed, or that none was and where
  * the answer turned out to be. A person opening a result in the panel counts the same way. From
  * that come:
  * - the trial's numbers (finds, misses, store size), counted rather than remembered;
- * - each miss sorted into "Sponge did not have it yet" (what it reads, or how long it keeps
- *   things) or "Sponge had it but did not show it" (search), placed when the feedback arrives so
+ * - each miss sorted into "Board did not have it yet" (what it reads, or how long it keeps
+ *   things) or "Board had it but did not show it" (search), placed when the feedback arrives so
  *   later pruning cannot change the answer;
  * - judged searches to replay against a ranking change before it ships (scripts/eval-feedback.ts).
  *
@@ -31,7 +31,7 @@ export type Verdict = "helped" | "missed" | "opened" | "note";
 
 export interface Who {
   kind: PrincipalKind;
-  /** `claude-code`, `codex`, `panel`, `oh-sponge`. */
+  /** `claude-code`, `codex`, `panel`, `oh-board`. */
   app?: string;
   session?: string;
 }
@@ -166,7 +166,7 @@ export function rankAsOf(store: LinksStore, s: SearchRecord, key: string): numbe
 }
 
 export interface FeedbackInput {
-  /** The search it is about; none for a note about Sponge itself or a link opened from a list. */
+  /** The search it is about; none for a note about Board itself or a link opened from a list. */
   search?: string;
   verdict: Verdict;
   /** Links that were what was needed (`helped`) or that a person opened (`opened`). */
@@ -195,7 +195,7 @@ export function recordFeedback(store: LinksStore, f: FeedbackInput): { id: strin
   const before = store.db.query("SELECT * FROM feedback WHERE id = ?").get(id) as FeedbackRow | null;
   if (before) return { id, added: false, where: found ? whereOf(before) : undefined, rank: before.found_rank };
 
-  // Was the answer in Sponge when the search ran, and where would the search have put it?
+  // Was the answer in Board when the search ran, and where would the search have put it?
   let seen: string | null = null;
   let rank: number | null = null;
   const s = f.search ? getSearch(store, f.search) : null;
@@ -223,9 +223,9 @@ export interface Miss {
   command: SearchCommand;
   query: string;
   found: string | null;
-  /** `not in Sponge yet`: Sponge first saw the answer after the search. `in Sponge`: it was there. */
+  /** `not in Board yet`: Board first saw the answer after the search. `in Board`: it was there. */
   where: MissWhere;
-  /** For an answer that was in Sponge: where the search put it, or null when it did not come up at all. */
+  /** For an answer that was in Board: where the search put it, or null when it did not come up at all. */
   rank: number | null;
   note: string | null;
 }
@@ -508,19 +508,19 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const was = (n: number) => `${n} ${n === 1 ? "was" : "were"}`;
 const wasnt = (n: number) => `${n} ${n === 1 ? "wasn't" : "weren't"}`;
 
-/** The report as text, for `oh-sponge report`. */
+/** The report as text, for `oh-board report`. */
 export function formatReport(r: Report): string {
   const out: string[] = [];
-  out.push(r.trial ? `Sponge since ${dateText(r.trial.start)}: day ${r.trial.day} of the ${r.trial.days}-day trial.` : `Sponge since ${dateText(r.from)}.`);
+  out.push(r.trial ? `Board since ${dateText(r.trial.start)}: day ${r.trial.day} of the ${r.trial.days}-day trial.` : `Board since ${dateText(r.from)}.`);
   out.push("");
   const a = r.agents;
-  if (!a.searches) out.push("No agent has searched Sponge yet.");
+  if (!a.searches) out.push("No agent has searched Board yet.");
   else {
     out.push(`Agents searched ${times(a.searches)} in ${plural(a.sessions, "session")} and said how ${a.judged} of those went.`);
     if (a.helped) out.push(`- ${a.helped} found what they needed${a.helpedFirst ? `, ${a.helpedFirst} as the first result` : ""}.`);
     if (a.missed) {
       const unknown = a.missed - a.notInSponge - a.inSponge;
-      const parts = [a.notInSponge && `${wasnt(a.notInSponge)} in Sponge yet`, a.inSponge && `${was(a.inSponge)} in Sponge but not shown first`, unknown && `${unknown} didn't say where the answer was`].filter(Boolean);
+      const parts = [a.notInSponge && `${wasnt(a.notInSponge)} in Board yet`, a.inSponge && `${was(a.inSponge)} in Board but not shown first`, unknown && `${unknown} didn't say where the answer was`].filter(Boolean);
       out.push(`- ${a.missed} didn't${parts.length ? `: ${parts.join(", ")}` : ""}.`);
     }
   }
@@ -552,7 +552,7 @@ export function formatReport(r: Report): string {
   if (r.misses.length) {
     out.push("", "Misses, newest first:");
     for (const m of r.misses) {
-      const place = m.where === "in Sponge" ? (m.rank ? `in Sponge, ranked ${m.rank}` : "in Sponge, but this search doesn't bring it up") : m.where;
+      const place = m.where === "in Sponge" ? (m.rank ? `in Board, ranked ${m.rank}` : "in Board, but this search doesn't bring it up") : m.where.replace("Sponge", "Board");
       out.push(`- ${dateText(m.at)}, ${m.by}: ${m.command === "recent" ? "recent" : `“${m.query}”`}${m.found ? ` → ${m.found} (${place})` : ""}`);
       if (m.note) out.push(`  “${m.note}”`);
     }

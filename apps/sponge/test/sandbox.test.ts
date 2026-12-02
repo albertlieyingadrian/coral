@@ -114,7 +114,7 @@ describe("a session that may read the store and not write it", () => {
     expect(searched.out).toContain("note: how checkpoints work");
     const id = /Search (s[2-9a-hjkmnp-z]{6})\./.exec(searched.out)?.[1];
     expect(id).toBeString();
-    expect(searched.err).toContain("may only read Sponge's store");
+    expect(searched.err).toContain("may only read Board's store");
 
     expect(ok(run(w, ["feedback", id!, "1", "--note", "exactly the page"], "agent")).out).toContain("Handed in: result 1 was what you needed.");
     const added = ok(run(w, ["add", DUCKDB, "--note", "columnar, for the eval"], "agent"));
@@ -163,7 +163,7 @@ describe("a session that may read the store and not write it", () => {
     for (const args of [["index"], ["prune"], ["prune", "--dry-run"], ["import", join(w.dir, "nothing.jsonl")], ["serve", "--json"]]) {
       const r = run(w, args, "agent");
       expect(r.code).toBe(1);
-      expect(r.err).toContain(`\`oh-sponge ${args[0]}\` changes Sponge's store, and this session may only read it`);
+      expect(r.err).toContain(`\`oh-board ${args[0]}\` changes Board's store, and this session may only read it`);
       expect(r.err).toContain("Run it outside the sandbox.");
     }
     expect(run(w, ["add", "not an address"], "agent")).toMatchObject({ code: 1, err: "Not a web address: not an address\n" });
@@ -200,7 +200,7 @@ describe("a session that may read the store and not write it", () => {
     mkdirSync(w.storeDir, { mode: 0o500 }); // a folder this session may not write, with no store in it
     const searched = run(w, ["search", "anything"], "agent");
     expect(searched.code).toBe(1);
-    expect(searched.err).toContain("Sponge has no store on this Mac yet, and this session may not create it");
+    expect(searched.err).toContain("Board has no store on this Mac yet, and this session may not create it");
     expect(run(w, ["stats"], "agent").code).toBe(1);
     expect(ok(run(w, ["add", WAL], "agent")).out).toContain(`Handed in: ${WAL}`);
     expect(readdirSync(w.storeDir)).toEqual([]);
@@ -222,7 +222,7 @@ describe("a session that may read the store and not write it", () => {
     expect(added.err).toContain("so nothing was recorded. Ask to run this command outside the sandbox.");
     const searched = ok(run(w, ["search", "checkpoints"], "agent"));
     expect(searched.out).toContain(WAL);
-    expect(searched.out).not.toContain("oh-sponge feedback"); // no id to give feedback on
+    expect(searched.out).not.toContain("oh-board feedback"); // no id to give feedback on
     expect(searched.err).toContain("This search was not recorded");
     expect(JSON.parse(ok(run(w, ["search", "checkpoints", "--json"], "agent")).out).search).toBeNull();
   }, LONG);
@@ -270,7 +270,7 @@ describe("posts and notes from a session that may only read the store", () => {
     const before = footprint(w.storeDir);
 
     const posted = JSON.parse(ok(run(w, ["post", "out", "--title", "Coverage by package", "--why", `auth fell to 61%, key ${SECRETS.anthropic}`, "--as", "coverage", "--json"], "agent")).out);
-    expect(posted).toMatchObject({ posted: "Coverage by package", handedIn: true, ref: "coverage", link: `oh-computer://sponge/post/${posted.thread}`, markdown: `[Coverage by package](oh-computer://sponge/post/${posted.thread})` });
+    expect(posted).toMatchObject({ posted: "Coverage by package", handedIn: true, ref: "coverage", link: `oh-computer://board/post/${posted.thread}`, markdown: `[Coverage by package](oh-computer://board/post/${posted.thread})` });
     expect(posted.thread).toMatch(/^n[0-9a-f]{15}$/);
     w.env.OH_SESSION_ID = "oh-1";
     expect(JSON.parse(ok(run(w, ["panel", "open", posted.link, "--json"], "agent")).out)).toEqual({ action: "open", ohSession: "oh-1", thread: posted.thread, handedIn: true });
@@ -294,7 +294,7 @@ describe("posts and notes from a session that may only read the store", () => {
     // From the sandbox again: the brief reads both, and a pin is handed in.
     lock(w.storeDir);
     const brief = ok(run(w, ["brief"], "agent"));
-    expect(brief.out).toStartWith("Sponge brief for work: 1 note,");
+    expect(brief.out).toStartWith("Board brief for work: 1 note,");
     expect(brief.out).toContain("“The release job reads the site from main when it publishes.”");
     expect(brief.out).toContain("Coverage by package");
     expect(brief.out.trimEnd().split("\n").length).toBeLessThanOrEqual(40);
@@ -327,7 +327,7 @@ describe("posts and notes from a session that may only read the store", () => {
     writeFileSync(join(w.dir, "work", "start", "index.html"), "my own edit");
     const again = run(w, ["copy", "coverage", "start"], "agent");
     expect(again.code).toBe(1);
-    expect(again.err).toContain("Sponge never overwrites.");
+    expect(again.err).toContain("Board never overwrites.");
     expect(readFileSync(join(w.dir, "work", "start", "index.html"), "utf8")).toBe("my own edit");
 
     // A folder with anything else in it is refused too; one with only dot files is not.
@@ -346,7 +346,7 @@ describe("posts and notes from a session that may only read the store", () => {
     mkdirSync(w.storeDir, { mode: 0o500 });
     const r = ok(run(w, ["brief"], "agent"));
     expect(r.out.trimEnd().split("\n")).toHaveLength(2);
-    expect(r.out).toStartWith("Sponge has nothing for work yet:");
+    expect(r.out).toStartWith("Board has nothing for work yet:");
     expect(readdirSync(w.storeDir)).toEqual([]);
   }, LONG);
 
@@ -355,15 +355,15 @@ describe("posts and notes from a session that may only read the store", () => {
     mkdirSync(w.storeDir); // this session may write here, and nothing was ever left
     const brief = ok(run(w, ["brief"], "agent")).out;
     expect(brief.trimEnd().split("\n")).toHaveLength(2);
-    expect(brief).toStartWith("Sponge has nothing for work yet:");
+    expect(brief).toStartWith("Board has nothing for work yet:");
     expect(JSON.parse(ok(run(w, ["brief", "--json"], "agent")).out)).toMatchObject({ notes: [], globalNotes: [], links: [], posts: [] });
-    expect(ok(run(w, ["guide"], "agent")).out).toContain("oh-sponge brief");
+    expect(ok(run(w, ["guide"], "agent")).out).toContain("oh-board brief");
     expect(ok(run(w, ["posts"], "agent")).out).toBe("No posts yet.\n");
     expect(JSON.parse(ok(run(w, ["posts", "--notes", "--json"])).out)).toEqual([]);
     for (const args of [["show", "coverage"], ["copy", "coverage", "from-coverage"], ["report"], ["stats"], ["export"]]) {
       const r = run(w, args);
       expect(r.code).toBe(1);
-      expect(r.err).toContain("Sponge has nothing on this Mac yet.");
+      expect(r.err).toContain("Board has nothing on this Mac yet.");
     }
     expect(readdirSync(w.storeDir)).toEqual([]);
     expect(readdirSync(join(w.dir, "work"))).toEqual([]);
@@ -379,9 +379,9 @@ describe("posts and notes from a session that may only read the store", () => {
   test("the guide is the skill without its header", () => {
     const w = world();
     const r = ok(run(w, ["guide"]));
-    expect(r.out).toStartWith("# oh-sponge\n");
+    expect(r.out).toStartWith("# oh-board\n");
     expect(r.out).not.toContain("description:");
-    expect(r.out).toContain("oh-sponge brief");
+    expect(r.out).toContain("oh-board brief");
   }, LONG);
 });
 
@@ -409,7 +409,7 @@ describe("in a macOS sandbox, where the files' own modes still allow writing", (
     const before = footprint(w.storeDir);
     const posted = JSON.parse(ok(run(w, ["post", "plan.md", "--title", "Migration plan", "--json"], "agent", [w.storeDir])).out);
     expect(posted.handedIn).toBe(true);
-    expect(posted.link).toBe(`oh-computer://sponge/post/${posted.id}`);
+    expect(posted.link).toBe(`oh-computer://board/post/${posted.id}`);
     expect(footprint(w.storeDir)).toEqual(before);
     expect(stats(w)).toMatchObject({ handedIn: { taken: 1, refused: 0, waiting: 0 } });
     expect(readFileSync(join(w.storeDir, "sponge-posts", posted.id, "plan.md"), "utf8")).toBe("# Plan\n\n1. Migrate.\n");

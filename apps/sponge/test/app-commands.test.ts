@@ -1,6 +1,6 @@
 /**
- * `oh-sponge app …`: making an app from each template, listing and checking apps, calling a server
- * as an agent or the person, the log, serving an app, and `coral.post` becoming a Sponge post
+ * `oh-board app …`: making an app from each template, listing and checking apps, calling a server
+ * as an agent or the person, the log, serving an app, and `coral.post` becoming a Board post
  * credited to whoever made the call. Every app, store and folder here is made up.
  */
 import { afterAll, describe, expect, test } from "bun:test";
@@ -18,7 +18,7 @@ afterAll(() => {
 });
 
 type Who = AppCommandContext["who"];
-const PERSON: Who = { by: { kind: "human", app: "oh-sponge" } };
+const PERSON: Who = { by: { kind: "human", app: "oh-board" } };
 const CLAUDE: Who = { by: { kind: "agent", provider: "anthropic", app: "claude-code" }, session: "33333333-3333-4333-8333-333333333333" };
 
 interface Ran {
@@ -27,7 +27,7 @@ interface Ran {
   err: string;
 }
 
-/** A temp home with apps and apps-data folders of its own, and a Sponge that keeps what is committed. */
+/** A temp home with apps and apps-data folders of its own, and a Board that keeps what is committed. */
 function world() {
   const dir = realpathSync(tempDir("sponge-apps-"));
   dirs.push(dir);
@@ -55,7 +55,7 @@ function world() {
   return { dir, env, run, context, committed, folder: (id: string) => join(env.OH_APPS, id) };
 }
 
-/** An app server that posts to Sponge. */
+/** An app server that posts to Board. */
 const SHARER = `export default (coral) => ({
   async api(request, path) {
     if (path === "/api/share") return coral.json(await coral.post({ title: "Weekly numbers", why: "The numbers the person asked for each Monday.", markdown: "# Numbers\\n\\nAll steady.", name: "weekly" }));
@@ -72,7 +72,7 @@ describe("making an app", () => {
     for (const f of ["coral.json", "server.ts", "ui/main.tsx", "ui/style.css"]) expect(existsSync(join(w.folder("reading-queue"), f))).toBe(true);
     expect(JSON.parse(readFileSync(join(w.folder("reading-queue"), "coral.json"), "utf8"))).toEqual({ name: "Reading queue", icon: "books.vertical", api: 1 });
     expect(made.out).toContain(
-      "Next: edit it, then `oh-sponge app check reading-queue`. `oh-sponge app call reading-queue GET items` calls its server, and `oh-sponge app serve reading-queue` serves it to try.",
+      "Next: edit it, then `oh-board app check reading-queue`. `oh-board app call reading-queue GET items` calls its server, and `oh-board app serve reading-queue` serves it to try.",
     );
 
     const checked = await w.run(["check", "reading-queue"]);
@@ -95,7 +95,7 @@ describe("making an app", () => {
     const away = await w.run(["new", "draft", "--in", "work", "--description", "Tried out before it is installed."]);
     const draft = join(w.dir, "work", "draft");
     expect(JSON.parse(readFileSync(join(draft, "coral.json"), "utf8")).description).toBe("Tried out before it is installed.");
-    expect(away.out).toContain(`\`oh-sponge app check ${draft}\``);
+    expect(away.out).toContain(`\`oh-board app check ${draft}\``);
     expect(away.out).toContain("outside the apps folder");
 
     for (const ref of ["plain", "counter", "work/draft"]) expect(await w.run(["check", ref])).toMatchObject({ code: 0, err: "" });
@@ -147,7 +147,7 @@ describe("making an app", () => {
 
   test("help, the guide, and an unknown command", async () => {
     const w = world();
-    expect((await w.run([])).out).toContain("oh-sponge app new ID");
+    expect((await w.run([])).out).toContain("oh-board app new ID");
     expect((await w.run(["guide"])).out).toStartWith("# Coral apps");
     const unknown = await w.run(["frobnicate"]);
     expect(unknown.code).toBe(2);
@@ -254,7 +254,7 @@ describe("coral.post", () => {
     expect(files.map((f) => [f.path, new TextDecoder().decode(f.data)])).toEqual([["index.md", "# Numbers\n\nAll steady."]]);
 
     await w.run(["call", "sharer", "POST", "share"]);
-    expect(w.committed[1]!.record.by).toEqual({ kind: "human", app: "oh-sponge", via: "app" });
+    expect(w.committed[1]!.record.by).toEqual({ kind: "human", app: "oh-board", via: "app" });
   });
 
   test("refuses a post that holds a credential, and says on which line", async () => {
@@ -280,7 +280,7 @@ describe("coral.post", () => {
     await expect(post({ title: "", markdown: "x" }, as)).rejects.toThrow("coral.post: ");
 
     const link = (await post({ title: "The WAL paper", url: "https://example.com/wal" }, as)) as Posted;
-    expect(link).toMatchObject({ handedIn: false, thread: link.id, link: `oh-computer://sponge/post/${link.id}`, markdown: `[The WAL paper](oh-computer://sponge/post/${link.id})` });
+    expect(link).toMatchObject({ handedIn: false, thread: link.id, link: `oh-computer://board/post/${link.id}`, markdown: `[The WAL paper](oh-computer://board/post/${link.id})` });
     expect(w.committed.at(-1)!.record).toMatchObject({ post: { kind: "link", url: "https://example.com/wal" } });
   });
 
@@ -296,21 +296,21 @@ describe("coral.post", () => {
     await expect(post({ title: "Status", markdown: "Again", name: "status" }, as)).rejects.toThrow("Sharer posted 60 versions in the last hour");
     expect(w.committed).toHaveLength(70);
     // Made on a timer, with no call behind it: credited to the app, as automation.
-    expect(w.committed[0]!.record.by).toEqual({ kind: "automation", app: "oh-sponge", via: "app" });
+    expect(w.committed[0]!.record.by).toEqual({ kind: "automation", app: "oh-board", via: "app" });
   });
 
   test("whoever runs the command is the caller, and the caller gets the credit", () => {
     expect(callerOf(CLAUDE, { OH_SESSION_ID: "oh-1" })).toEqual({ kind: "agent", via: "command", app: "claude-code", session: CLAUDE.session, ohSession: "oh-1" });
-    expect(callerOf(PERSON, {})).toEqual({ kind: "human", via: "command", app: "oh-sponge" });
+    expect(callerOf(PERSON, {})).toEqual({ kind: "human", via: "command", app: "oh-board" });
     expect(postedBy({ kind: "agent", via: "command", app: "codex" })).toEqual({ kind: "agent", provider: "openai", app: "codex", via: "app" });
     expect(postedBy({ kind: "agent", via: "command", app: "Not An App!" })).toEqual({ kind: "agent", via: "app" });
-    expect(postedBy({ kind: "human", via: "page" })).toEqual({ kind: "human", app: "oh-sponge", via: "app" });
-    expect(postedBy(null)).toEqual({ kind: "automation", app: "oh-sponge", via: "app" });
+    expect(postedBy({ kind: "human", via: "page" })).toEqual({ kind: "human", app: "oh-board", via: "app" });
+    expect(postedBy(null)).toEqual({ kind: "automation", app: "oh-board", via: "app" });
   });
 });
 
 describe("the command", () => {
-  test("an agent's call puts the post in Sponge's store, where `show` finds it", () => {
+  test("an agent's call puts the post in Board's store, where `show` finds it", () => {
     const dir = realpathSync(tempDir("sponge-apps-cli-"));
     dirs.push(dir);
     mkdirSync(join(dir, "home"), { recursive: true });

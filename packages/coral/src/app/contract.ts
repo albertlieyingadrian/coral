@@ -45,7 +45,7 @@ export interface AppInfo extends Manifest {
   id: string;
 }
 
-/** Who made a call: the person in the app's page, or an agent or person through `oh-sponge app call`. */
+/** Who made a call: the person in the app's page, or an agent or person through `oh-board app call`. */
 export interface Caller {
   kind: "human" | "agent";
   via: "page" | "command";
@@ -109,10 +109,10 @@ export interface Coral {
    */
   changed(): void;
   /**
-   * Put something in front of the person: it shows in Sponge under For you, and agents find it
+   * Put something in front of the person: it shows in Board under For you, and agents find it
    * with `oh-sponge posts`. Give it a `name` to keep one post current instead of adding more. It is
    * credited to whoever made the call that posts it, or to the app outside a call. Throws where
-   * there is no Sponge to post to.
+   * there is no Board to post to.
    */
   post(post: AppPost): Promise<Posted>;
   /** Markdown as HTML that is safe to put in the page: raw HTML in it is shown as text. */
@@ -121,7 +121,7 @@ export interface Coral {
   json(value: unknown, init?: number | ResponseInit): Response;
 }
 
-/** What `coral.post` puts in Sponge: a title, and one of an address, Markdown or a page. */
+/** What `coral.post` puts in Board: a title, and one of an address, Markdown or a page. */
 export interface AppPost {
   /** Up to 120 characters. */
   title: string;
@@ -142,11 +142,11 @@ export interface AppPost {
 export interface Posted {
   /** The post's id. */
   id: string;
-  /** Sponge returns a stable thread and a link to show the person, ready to paste as Markdown. */
+  /** Board returns a stable thread and a link to show the person, ready to paste as Markdown. */
   thread?: string;
   link?: string;
   markdown?: string;
-  /** The store could not be written here, so Sponge applies the post the next time it runs where it can. */
+  /** The store could not be written here, so Board applies the post the next time it runs where it can. */
   handedIn: boolean;
 }
 
@@ -187,7 +187,7 @@ function fileIn(folder: string, rel: string): string | null {
 export const pageEntry = (folder: string): string | null => PAGE_ENTRIES.find((e) => fileIn(folder, e)) ?? null;
 export const serverEntry = (folder: string): string | null => SERVER_ENTRIES.find((e) => fileIn(folder, e)) ?? null;
 
-/** Fields of `coral.json` this runtime does not know. They are ignored; `oh-sponge app check` lists them. */
+/** Fields of `coral.json` this runtime does not know. They are ignored; `oh-board app check` lists them. */
 export function unknownFields(folder: string): string[] {
   try {
     const raw = JSON.parse(readFileSync(join(folder, "coral.json"), "utf8")) as Record<string, unknown>;

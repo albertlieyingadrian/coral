@@ -33,6 +33,7 @@ import {
 } from "./posts.ts";
 import { cutoff } from "./retention.ts";
 import type { PanelAction } from "./records.ts";
+import { nudgeBoard } from "./board-wake.ts";
 import { scrubText } from "./scrub.ts";
 import type { LinksStore } from "./store.ts";
 import type { Principal } from "./types.ts";
@@ -164,12 +165,13 @@ export class PostStore {
             p.open ? 1 : 0, p.by.kind, JSON.stringify(p.by), p.session ?? null, p.ohSession ?? null, this.store.device.id, source, staged ? 1 : 0,
           );
         this.recomputeThread(thread);
-        // `post --open` asks OH to show it, as `oh-sponge open` does. A copy from another device
+        // `post --open` asks OH to show it, as `oh-board open` does. A copy from another device
         // asks nothing here.
         if (p.open && p.kind !== "note" && source !== "import")
           this.recordUse({ id: p.id, at: p.at, what: "open", by: p.by, session: p.session, ohSession: p.ohSession, scope: p.scope, post: thread });
         return true;
       });
+      if (created && source !== "import") nudgeBoard(this.db.filename);
       return { created, thread };
     } finally {
       if (staged) rmSync(staged, { recursive: true, force: true }); // gone already when it was placed
@@ -181,7 +183,7 @@ export class PostStore {
    * files with it, and a note would stand in a post's place on the person's list.
    */
   private sameClass(thread: string, kind: PostKind, name: string): void {
-    const other = this.db.query("SELECT kind FROM posts WHERE thread = ? LIMIT 1").get(thread) as { kind: PostKind } | null;
+    const other = this.db.query("SELECT kind FROM posts WHERE thread = ? ORDER BY at DESC,id DESC LIMIT 1").get(thread) as { kind: PostKind } | null;
     if (other && (other.kind === "note") !== (kind === "note"))
       throw new PostError(`${name} already names ${other.kind === "note" ? "a note" : "a post"} here. Give this ${kind === "note" ? "note" : "post"} another name.`);
   }
@@ -204,7 +206,7 @@ export class PostStore {
         throw refused(error) ? new FilesRefusedError(this.filesDir, error) : error;
       }
     } else if (!st.isDirectory())
-      throw new Error(`Sponge keeps posts' files in ${this.filesDir}, and something other than a folder is there. Move it aside and Sponge makes the folder again.`);
+      throw new Error(`Board keeps posts' files in ${this.filesDir}, and something other than a folder is there. Move it aside and Board makes the folder again.`);
     return this.filesDir;
   }
 
@@ -239,6 +241,20 @@ export class PostStore {
     return !!this.db.query("SELECT 1 FROM posts WHERE id = ?").get(id);
   }
 
+  /** Install a complete, checked manifest under the caller's write lock. A reader only sees it after commit. */
+  placeSyncedFiles(id: string, files: { path: string; data: Uint8Array }[]): void {
+    const staged = this.stage(id, files);
+    try {
+      const target = join(this.root(true)!, id);
+      // A previous process may have placed the files just before its transaction rolled back.
+      rmSync(target, { recursive: true, force: true });
+      renameSync(staged, target);
+      this.db.query("UPDATE posts SET files_here=1 WHERE id=?").run(id);
+    } finally {
+      rmSync(staged, { recursive: true, force: true });
+    }
+  }
+
   /**
    * Record what someone did to a thread. `made` is for a change made earlier and applied now, as
    * for a link's marks. Returns false when nothing was recorded: an open within the hour.
@@ -253,7 +269,7 @@ export class PostStore {
       // Never ahead of now: a post's files stay for a while after its last open.
       clean = new Date(Math.min(at, this.store.now().getTime())).toISOString();
     }
-    return write(this.db, () => {
+    const changed = write(this.db, () => {
       if (field === "opened") {
         const last = this.db.query("SELECT value FROM marks WHERE key = ? AND field = 'opened' ORDER BY value DESC LIMIT 1").get(postKey(thread)) as { value: string } | null;
         if (last && Math.abs(Date.parse(JSON.parse(last.value)) - Date.parse(clean as string)) < OPEN_EVERY_MS) return false;
@@ -266,6 +282,8 @@ export class PostStore {
       this.recomputeThread(thread);
       return true;
     });
+    if (changed && field !== "opened") nudgeBoard(this.db.filename);
+    return changed;
   }
 
   /** Recompute one thread from its posts and marks. The only code that writes `threads`. */
@@ -432,7 +450,7 @@ export class PostStore {
 
   private toView(r: PostRow & { versions: number; thread_first: string; archived: number; pinned: number; custom_title: string | null; opened_at: string | null; session_title: string | null }): PostView {
     return {
-      thread: r.thread, id: r.id, kind: r.kind, title: r.custom_title || r.title, why: r.why, url: r.url, body: r.body, name: r.name,
+      thread: r.thread, id: r.id, kind: r.kind, title: r.custom_title || r.title, why: r.why, url: r.kind === "page" && r.device !== this.store.device.id ? null : r.url, body: r.body, name: r.name,
       scope: r.scope, place: r.place, folder: r.folder, files: r.files ? JSON.parse(r.files) : [], entry: r.entry, bytes: r.bytes,
       filesHere: !!r.files_here, open: !!r.open, by: JSON.parse(r.by_json), session: r.session, ohSession: r.oh_session,
       sessionTitle: r.session_title, device: r.device, at: r.at, firstAt: r.thread_first, versions: r.versions, archived: !!r.archived,
@@ -440,13 +458,15 @@ export class PostStore {
     };
   }
 
-  private static readonly VIEW = `SELECT p.*, t.versions, t.first_at AS thread_first, t.archived, t.pinned, t.title AS custom_title, t.opened_at, ss.title AS session_title
-    FROM threads t JOIN posts p ON p.id = t.latest LEFT JOIN sessions ss ON ss.id = p.session`;
+  private static readonly VIEW_COLUMNS = `SELECT p.*, t.versions, t.first_at AS thread_first, t.archived, t.pinned, t.title AS custom_title, t.opened_at, ss.title AS session_title`;
+  private static readonly VIEW = PostStore.VIEW_COLUMNS + " FROM threads t JOIN posts p ON p.id = t.latest LEFT JOIN sessions ss ON ss.id = p.session";
 
-  view(thread: string): PostView | null {
+  view(thread: string, version?: string | null): PostView | null {
     if (!this.available) return null;
-    const r = this.db.query(`${PostStore.VIEW} WHERE t.thread = ?`).get(thread) as any;
-    return r ? this.toView(r) : null;
+    const r = version
+      ? this.db.query(PostStore.VIEW_COLUMNS + " FROM threads t JOIN posts p ON p.thread=t.thread LEFT JOIN sessions ss ON ss.id=p.session WHERE t.thread=? AND p.id=?").get(thread,version)
+      : this.db.query(`${PostStore.VIEW} WHERE t.thread = ?`).get(thread);
+    return r ? this.toView(r as Parameters<PostStore["toView"]>[0]) : null;
   }
 
   /** Every version of a thread, newest first. */
@@ -539,7 +559,7 @@ export class PostStore {
       const named = this.db.query("SELECT thread, scope FROM threads WHERE name = ? LIMIT 6").all(r) as { thread: string; scope: string | null }[];
       if (named.length === 1) return { thread: named[0]!.thread };
       if (named.length > 1)
-        throw new PostError(`Posts in ${named.length > 5 ? "several places" : named.map((n) => n.scope ?? "this Mac").join(", ")} are named ${r}. Run this in the right repository, or give the id \`oh-sponge posts ${r}\` shows.`);
+        throw new PostError(`Posts in ${named.length > 5 ? "several places" : named.map((n) => n.scope ?? "this Mac").join(", ")} are named ${r}. Run this in the right repository, or give the id \`oh-board posts ${r}\` shows.`);
     }
     return null;
   }

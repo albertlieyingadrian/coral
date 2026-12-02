@@ -3,7 +3,7 @@
  *
  * - The page keeps a stream open (`/api/events`) and reads again when links or posts changed,
  *   instead of asking every 30 seconds.
- * - OH reads `oh-sponge serve --json`: a line when the posts waiting for the person change, and
+ * - OH reads `oh-board serve --json`: a line when the posts waiting for the person change, and
  *   a line when a session asks for a post to be shown or its tab closed.
  *
  * `check()` runs after anything that may have changed the store: each indexing round, which also
@@ -159,8 +159,8 @@ export class StoreEvents {
 
   /**
    * Requests made in the last two minutes, before this reader started, oldest first. A program that
-   * starts now acts on them, so the post whose `--open` got OH to start Sponge still shows, and an ask
-   * made while Sponge was starting again is not lost. Later requests come through `onTab`.
+   * starts now acts on them, so the post whose `--open` got OH to start Board still shows, and an ask
+   * made while Board was starting again is not lost. Later requests come through `onTab`.
    */
   recentRequests(): TabRequest[] {
     const since = new Date(this.store.now().getTime() - REQUEST_WITHIN_MS).toISOString();

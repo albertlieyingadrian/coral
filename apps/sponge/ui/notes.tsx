@@ -1,12 +1,12 @@
 /**
  * Notes: what sessions should know, from the person and from agents. A note is for one repository
- * or for every session on this Mac, and sessions read it in their brief. Deleting one archives it,
+ * or for all sessions, and sessions read it in their brief. Deleting one archives it,
  * so it can be undone. Notes leave 90 days after they were last written and deleted ones after 30,
  * unless pinned; a note in its last two weeks says so.
  */
 import { useEffect, useRef, useState } from "react";
 import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
-import { highlight, plural, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+import { RowActions, highlight, plural, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
 
 interface Place {
   scope: string;
@@ -17,7 +17,7 @@ interface Data {
   notes: Post[];
   total: number;
   places: Place[];
-  /** Where the selected OH session works, when Sponge knows. */
+  /** Where the selected OH session works, when Board knows. */
   current: string | null;
   /** Days a note stays unless pinned, and days a deleted one stays before it leaves. */
   keep: { notes: number; deleted: number };
@@ -37,9 +37,10 @@ function NoteRow({ note, selected, terms, keep, onSelect, onPin, onDelete }: {
   note: Post; selected: boolean; terms: string[]; keep: number | undefined; onSelect(): void; onPin(): void; onDelete(): void;
 }) {
   const leaves = leaving(note, keep);
+  const scope = note.place ?? (note.scope?.startsWith("folder:") ? `Folder on ${note.deviceName ?? "a paired device"}` : note.scope);
   return (
     <li className={cx("row", selected && "is-selected", note.archived && "is-archived")} onMouseDown={onSelect} aria-selected={selected}>
-      <Avatar text={note.scope ? (note.place ?? note.scope) : "Mac"} />
+      <Avatar text={scope ?? "All sessions"} />
       <div className="row-main">
         <p className="note-body">{highlight(note.body ?? note.title, terms)}</p>
         <div className="row-meta">
@@ -47,7 +48,7 @@ function NoteRow({ note, selected, terms, keep, onSelect, onPin, onDelete }: {
             <span className={`who who--${note.by.kind}`}>{note.who}</span> wrote it <time title={new Date(note.at).toLocaleString()}>{timeAgo(note.at)}</time>
           </span>
           {note.sessionTitle && <span className="session">in “{note.sessionTitle}”</span>}
-          <span className="project">{note.scope ? (note.place ?? note.scope) : "every session on this Mac"}</span>
+          <span className="project">{scope ?? "all sessions"}</span>
           {note.versions > 1 && <span>version {note.versions}</span>}
           {note.pinned && <span className="pinned">pinned</span>}
           {leaves && (
@@ -57,14 +58,14 @@ function NoteRow({ note, selected, terms, keep, onSelect, onPin, onDelete }: {
           )}
         </div>
       </div>
-      <div className="row-actions">
+      <RowActions name={note.title}>
         <button type="button" className="c-button" onClick={onPin}>
           {note.pinned ? "Unpin" : "Pin"}
         </button>
         <button type="button" className="c-button" onClick={onDelete}>
           {note.archived ? "Restore" : "Delete"}
         </button>
-      </div>
+      </RowActions>
     </li>
   );
 }
@@ -90,6 +91,9 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
   const [target, setTarget] = useState<string | null>(null);
   const chosen = target ?? (places.some((p) => p.scope === data?.current) ? data!.current! : "");
   const form = useRef<HTMLTextAreaElement>(null);
+  const [composing, setComposing] = useState(false);
+  const begin = () => { setDeleted(false); setComposing(true); };
+  useEffect(() => { if (composing && !deleted) form.current?.focus(); }, [composing, deleted]);
 
   useEffect(() => {
     if (data) shell.status(query ? `${plural(data.total, "note")} match` : plural(data.total, deleted ? "deleted note" : "note"));
@@ -101,9 +105,10 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
     try {
       await shell.write("api/notes", { text, scope: chosen || null });
       setDraft("");
+      setComposing(false);
       reload();
       const place = places.find((p) => p.scope === chosen)?.place;
-      shell.toast(place ? `Added. Sessions in ${place} see it in their brief.` : "Added. Every session on this Mac sees it in its brief.");
+      shell.toast(place ? `Added. Sessions in ${place} see it in their brief.` : "Added to the brief for all sessions.");
     } catch (e) {
       shell.toast((e as Error).message);
     }
@@ -132,7 +137,7 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
     k: () => move(-1),
     ArrowDown: () => move(1),
     ArrowUp: () => move(-1),
-    n: () => form.current?.focus(),
+    n: begin,
     e: () => current && void remove(current),
     p: () => current && void pin(current),
     Escape: (event) => {
@@ -145,7 +150,7 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
       <div className="subbar">
         <select className="c-select" value={where} onChange={(e) => setWhere(e.target.value)} aria-label="Whose notes">
           <option value="">Everywhere</option>
-          <option value="mac">Every session on this Mac</option>
+          <option value="mac">All sessions</option>
           {places.map((p) => (
             <option key={p.scope} value={p.scope}>
               {p.place}
@@ -153,11 +158,12 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
           ))}
         </select>
         <span className="spacer" />
+        {!composing && !deleted && <button className="c-button" type="button" onClick={begin}>New note</button>}
         <Chip active={deleted} onClick={() => setDeleted((d) => !d)} title={`Deleted notes leave for good after ${plural(data?.keep.deleted ?? 30, "day")}, unless pinned.`}>
           Deleted
         </Chip>
       </div>
-      {!deleted && (
+      {composing && !deleted && (
         <form
           className="note-form"
           onSubmit={(e) => {
@@ -171,20 +177,20 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
             rows={3}
             maxLength={2000}
             aria-label="New note"
-            placeholder="Write a note for your sessions: a rule, a fact, a reminder."
+            placeholder="What should sessions working here know?"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 void add();
-              } else if (e.key === "Escape") e.currentTarget.blur();
+              } else if (e.key === "Escape") setComposing(false);
             }}
           />
           <div className="note-form-row">
             <label className="for">
               For{" "}
               <select className="c-select" value={chosen} onChange={(e) => setTarget(e.target.value)}>
-                <option value="">every session on this Mac</option>
+                <option value="">all sessions</option>
                 {places.map((p) => (
                   <option key={p.scope} value={p.scope}>
                     sessions in {p.place}
@@ -193,6 +199,7 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
               </select>
             </label>
             <span className="spacer" />
+            <button type="button" className="c-button" onClick={() => setComposing(false)}>Close</button>
             <button type="submit" className="c-button c-button--primary" disabled={!draft.trim()} title="⌘↵">
               Add note
             </button>

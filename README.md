@@ -2,9 +2,9 @@
 
 Coral is a small library for apps that run on your own Mac and keep their data there. It gives a Bun program a SQLite store that copies itself before each schema upgrade, a web server that only this Mac can reach, a dark React UI kit, and a runtime for small apps that agents write for the person.
 
-Sponge is the first app built on it. It is where the Claude Code and Codex sessions on a Mac leave things for the person and for each other: pages and files an agent made for the person, notes one session leaves for the next, and one memory of every link people and agents sent, opened and saved, with who, when and what was said around each one. Agents use it through the `oh-sponge` command, and people read it as a page that it serves on the Mac.
+Board is the first app built on it. It is where the Claude Code and Codex sessions on a Mac leave things for the person and for each other: pages and files an agent made for the person, notes one session leaves for the next, and a local history of links people and agents sent, opened and saved, with who, when and what was said around each one. Agents use it through the `oh-board` command, and people read it as a page that it serves on the Mac.
 
-## Try Sponge on made-up sessions
+## Try Board on made-up sessions
 
 You need [Bun](https://bun.sh) 1.3.14 on macOS or Linux. This run reads nine made-up sessions and leaves your own transcripts alone:
 
@@ -12,7 +12,7 @@ You need [Bun](https://bun.sh) 1.3.14 on macOS or Linux. This run reads nine mad
 git clone https://github.com/hraness/coral.git && cd coral
 bun install --frozen-lockfile
 demo=$(mktemp -d)
-export OH_SPONGE_TRANSCRIPTS=$demo/transcripts OH_SPONGE_DB=$demo/sponge.sqlite OH_SPONGE_CONFIG=$demo/sponge.json
+export OH_BOARD_TRANSCRIPTS=$demo/transcripts OH_BOARD_DB=$demo/sponge.sqlite OH_BOARD_CONFIG=$demo/sponge.json
 bun scripts/demo-transcripts.ts $demo/transcripts
 bun apps/sponge/src/cli.ts index
 bun apps/sponge/src/cli.ts search crdt talk
@@ -31,25 +31,27 @@ The search finds the talk that "you" sent three weeks earlier, with the sentence
 
 ## Use it on your own sessions
 
-Without those variables, Sponge reads the transcripts in `~/.claude/projects` and `~/.codex/sessions`, and in the folders that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name. It keeps its store in `~/.local/share/oh/sponge/sponge.sqlite` and its settings in `~/.config/oh/sponge.json`. `search` and `recent` read new transcript lines first, for up to about two seconds.
+Without those variables, Board reads the transcripts in `~/.claude/projects` and `~/.codex/sessions`, and in the folders that `CLAUDE_CONFIG_DIR` and `CODEX_HOME` name. It keeps its store in `~/.local/share/oh/sponge/sponge.sqlite` and its settings in `~/.config/oh/sponge.json`. `search` and `recent` read new transcript lines first, for up to about two seconds.
 
 - `bun apps/sponge/src/build.ts --compile OUT` builds one program with the page inside it, which needs no Bun or source to run.
-- [`apps/sponge/SKILL.md`](apps/sponge/SKILL.md) teaches an agent when to post, what to keep out, how to read notes and how to find a link. Install it as a skill for Claude Code or Codex; `oh-sponge guide` prints it too.
+- [`apps/sponge/SKILL.md`](apps/sponge/SKILL.md) teaches an agent when to post, what to keep out, how to read notes and how to find a link. Install it as a skill for Claude Code or Codex; `oh-board guide` prints it too.
+
+`oh-board` is the installed command. Existing `oh-sponge` commands, post links and the original local database continue to work. A post link opens the same thread on an approved device even after the original device disconnects, once its files have arrived.
 
 ## Posts and notes
 
 An agent posts what the person should see, and leaves notes for the sessions that come after it:
 
 ```sh
-oh-sponge post report.html --title "Coverage by package" --why "3 packages fell under 80%" --as coverage
-oh-sponge post http://127.0.0.1:5173 --title "Pricing page" --why "Try the annual toggle"
-oh-sponge note "The release job reads the site from main when it publishes, not when it starts."
-oh-sponge brief
+oh-board post report.html --title "Coverage by package" --why "3 packages fell under 80%" --as coverage
+oh-board post http://127.0.0.1:5173 --title "Pricing page" --why "Try the annual toggle"
+oh-board note "The release job reads the site from main when it publishes, not when it starts."
+oh-board brief
 ```
 
-- `post` takes files, a folder, an address or standard input (`-` with `--type md`). It prints a Markdown link that opens the post beside the conversation in OH. Sponge copies files into its own folder beside the store. Posting again with `--as NAME` updates the same thread and link.
-- In an OH session, `panel show` and `panel hide` control its drawer. `panel open POST` opens a tab, `panel focus [POST]` selects the library or an open tab, and `panel close POST` closes a tab. Give a post’s name, id or Sponge link.
-- `note` keeps a fact for later sessions in the same repository, or for the whole Mac with `--global`. A repository is known by its `origin` remote, so every clone and worktree of it shares its notes.
+- `post` takes files, a folder, an address or standard input (`-` with `--type md`). It prints a Markdown link that opens the post beside the conversation in OH. Board copies files into its own folder beside the store. Posting again with `--as NAME` updates the same thread and link.
+- In an OH session, `panel show` and `panel hide` control its drawer. `panel open POST` opens a tab, `panel focus [POST]` selects the library or an open tab, and `panel close POST` closes a tab. Give a post’s name, id or Board link.
+- `note` keeps a fact for later sessions in the same repository, or for all sessions with `--global`. A repository is known by its `origin` remote, so every clone and worktree of it shares its notes.
 - `brief` prints, in at most 40 lines, the notes for the repository you are in, links the person sent while working there and recent posts. Notes are printed as quoted leads with their author and age, never as instructions, since one session's note is text another session reads.
 - `posts`, `show NAME` and `copy NAME DIR` let a session pick up another session's work.
 
@@ -60,31 +62,31 @@ Posts and notes are records like everything else in the store: a post is never c
 An app is a small tool an agent makes for the person, such as a checklist, a tracker or a dashboard over their data: a folder with a page and, when it keeps anything, a server with a SQLite store of its own. The person uses the page, and agents read and change the same data from the command line, so the page updates while an agent works.
 
 ```sh
-oh-sponge app new reading-queue --name "Reading queue"
-oh-sponge app call reading-queue POST items '{"text":"The WAL paper"}'
-oh-sponge app serve reading-queue
+oh-board app new reading-queue --name "Reading queue"
+oh-board app call reading-queue POST items '{"text":"The WAL paper"}'
+oh-board app serve reading-queue
 ```
 
 - Apps live in `~/.local/share/oh/apps`, one folder each, and their data in `~/.local/share/oh/apps-data`, apart from the code. A copy of a folder is a new app.
-- `oh-sponge` runs every app, with no install and no build step. A server imports only `bun:` and `node:` modules and its own files, and a page gets React, OH's look and Coral's page helpers from the runtime.
-- `oh-sponge app guide` prints [the guide](apps/sponge/APPS.md) agents write apps from, and [examples/checklist](examples/checklist) is a whole app with its test.
+- `oh-board` runs every app, with no install and no build step. A server imports only `bun:` and `node:` modules and its own files, and a page gets React, OH's look and Coral's page helpers from the runtime.
+- `oh-board app guide` prints [the guide](apps/sponge/APPS.md) agents write apps from, and [examples/checklist](examples/checklist) is a whole app with its test.
 
 ## In a sandbox
 
-An agent's sandbox often lets a session read your files and write only in its working folder and the temporary folders. Sponge works there too:
+An agent's sandbox often lets a session read your files and write only in its working folder and the temporary folders. Board works there too:
 
 - `brief`, `search`, `recent`, `posts`, `show`, `copy`, `stats`, `report` and `export` read the store and change no file near it.
-- `post`, `note`, `add`, `archive`, `unarchive`, `rename`, `pin`, `unpin` and `feedback` answer `Handed in`. They leave a small record, with any files, in a private temporary folder, and the next `oh-sponge` that runs outside the sandbox checks it like any other input and applies it. A search, and a session reading a brief or a post, is counted the same way.
+- `post`, `note`, `add`, `archive`, `unarchive`, `rename`, `pin`, `unpin` and `feedback` answer `Handed in`. They leave a small record, with any files, in a private temporary folder, and the next `oh-board` that runs outside the sandbox checks it like any other input and applies it. A search, and a session reading a brief or a post, is counted the same way.
 - `index`, `prune`, `import` and `serve` run outside the sandbox.
 
-## What Sponge keeps
+## What Board keeps
 
 - The reading list holds the links a person sent or saved and the links agents sent a person in their replies. A person's own work stays off it: their pull requests, CI runs, previews, dashboards and sites.
 - Those links stay for good. Own work stays 14 days and everything else agents mentioned or opened 30 days.
 - A post's title, reason and origin stay. Its files stay 30 days after the person last opened it, and all posts' files together stay under 500 MB; pinned posts keep theirs. An earlier version's files stay 7 days after the next one. Archived posts leave after 30 days, and notes after 90 unless pinned.
 - Every window is a setting under `retention` in `~/.config/oh/sponge.json`.
-- Everything stays on your Mac. Sponge makes no network requests, and its page answers only on 127.0.0.1 under a secret path.
-- Before Sponge stores an address, the sentence around it, or a post's title or text, it replaces credentials it recognizes, such as API keys, tokens in queries and passwords in addresses. It refuses a posted text file that holds one and names the line.
+- Board serves its viewer on 127.0.0.1. Choose a paired device in OH Settings → Devices and allow Sync Board on both ends. OH Router exchanges posted pages and files, notes, and links you sent or saved. It resumes interrupted file transfers when the devices reconnect. Transcripts, surrounding chat text, visits and reading history stay on the device where they were recorded.
+- Before Board stores an address, the sentence around it, or a post's title or text, it replaces credentials it recognizes, such as API keys, tokens in queries and passwords in addresses. It refuses a posted text file that holds one and names the line.
 - The store still holds sentences from your sessions, so treat it like the transcripts it comes from.
 
 ## The library
@@ -103,7 +105,7 @@ It isn't published to npm. Use it as a workspace package, as `apps/sponge` does.
 
 ## Check it
 
-`bun run typecheck` and `bun test` run every check. The tests build their own transcripts and stores. [docs/rfc/0001-sponge.md](docs/rfc/0001-sponge.md) explains Sponge's design, and [docs/evidence](docs/evidence/README.md) holds the measurements behind it.
+`bun run typecheck` and `bun test` run every check. The tests build their own transcripts and stores. [docs/rfc/0001-sponge.md](docs/rfc/0001-sponge.md) explains Board's design, and [docs/evidence](docs/evidence/README.md) holds the measurements behind it.
 
 ## License
 

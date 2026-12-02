@@ -207,7 +207,7 @@ class Thread {
     const host = this.options.host;
     const fn = host && Object.hasOwn(host, m.name) ? host[m.name] : undefined;
     if (!fn) {
-      this.post({ type: "answer", id: m.id, ok: false, message: m.name === "post" ? "There is no Sponge here to post to." : `This host has no ${m.name}.` });
+      this.post({ type: "answer", id: m.id, ok: false, message: m.name === "post" ? "There is no Board here to post to." : `This host has no ${m.name}.` });
       return;
     }
     try {

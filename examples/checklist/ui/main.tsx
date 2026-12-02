@@ -9,7 +9,7 @@ const NAMES: Record<string, string> = { you: "you", "claude-code": "Claude Code"
 
 export default function App() {
   // Reads api/steps, and reads it again whenever the app's data changes: from this page, another
-  // tab, or an agent's `oh-sponge app call`.
+  // tab, or an agent's `oh-board app call`.
   const steps = useData<Step[]>("steps");
   const [text, setText] = useState("");
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
@@ -46,8 +46,8 @@ export default function App() {
             {done} of {all.length} done
           </span>
         )}
-        <button className="c-button" disabled={!all.length} onClick={() => void run(() => api("share", { method: "POST" }), "Shared in Sponge. Sharing again updates the same post.")}>
-          Share in Sponge
+        <button className="c-button" disabled={!all.length} onClick={() => void run(() => api("share", { method: "POST" }), "Shared in Board. Sharing again updates the same post.")}>
+          Share in Board
         </button>
       </header>
       <form onSubmit={add}>
@@ -78,7 +78,7 @@ export default function App() {
       </ul>
       {steps.data?.length === 0 && (
         <p className="note">
-          No steps yet. Add one above, or ask an agent to run <code>oh-sponge app call {app.id} POST steps</code>.
+          No steps yet. Add one above, or ask an agent to run <code>oh-board app call {app.id} POST steps</code>.
         </p>
       )}
     </main>

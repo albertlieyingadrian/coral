@@ -1,10 +1,10 @@
 /**
- * `oh-sponge app …`: Coral apps, the small tools agents make for the person. Each is a folder in
+ * `oh-board app …`: Coral apps, the small tools agents make for the person. Each is a folder in
  * ~/.local/share/oh/apps with a coral.json, a page and, if it needs one, a server, and OH shows it
  * as a tab. These commands start one from a template, check it, call its server the way its page
  * would, read its log and serve it to try it.
  *
- * An app's server may also put something in Sponge with `coral.post`; this file is where that
+ * An app's server may also put something in Board with `coral.post`; this file is where that
  * becomes a post, credited to whoever made the call.
  */
 import { API_VERSION, AppError, ID_PATTERN, callApp, checkApp, dataFolder, pageEntry, readApp, readLog, serveApp, serverEntry } from "@hraness/coral/app";
@@ -31,10 +31,10 @@ export interface AppCommandContext {
   env: Record<string, string | undefined>;
   cwd: string;
   runtime?: AppRuntime;
-  /** Who runs this command, as Sponge credits it. */
+  /** Who runs this command, as Board credits it. */
   who: { by: Principal; session?: string };
   owner(): Owner;
-  /** Put a record in Sponge's store, or hand it in where this session may not write it; null means handed in. */
+  /** Put a record in Board's store, or hand it in where this session may not write it; null means handed in. */
   commit(record: SpongeRecord, files: GatheredFile[]): Promise<Applied | null>;
   readStdin(maxBytes: number): Promise<Uint8Array>;
   print(text: string): void;
@@ -50,24 +50,24 @@ export const appsRoot = (env: Record<string, string | undefined>) => env.OH_APPS
 export const appsDataRoot = (env: Record<string, string | undefined>) => env.OH_APPS_DATA ?? join(dataHome(env), "oh", "apps-data");
 
 export const APP_HELP = `Apps: small tools you make for the person, each a folder in ~/.local/share/oh/apps that OH
-shows as a tab. Read \`oh-sponge app guide\` before writing one.
+shows as a tab. Read \`oh-board app guide\` before writing one.
 
-  oh-sponge app guide           How an app is made: its folder, its server, its page, its data
-  oh-sponge app new ID          Start one from a template   [--name TEXT] [--icon SYMBOL]
+  oh-board app guide           How an app is made: its folder, its server, its page, its data
+  oh-board app new ID          Start one from a template   [--name TEXT] [--icon SYMBOL]
       --html                    A page in plain HTML instead of React (ui/main.tsx)
       --no-server               No server: a page alone keeps nothing
       --in DIR                  Make it in DIR instead of the apps folder, to work on it there
-  oh-sponge app list            The apps, and where each one's folder is   [--json]
-  oh-sponge app check ID|DIR    Check coral.json, load the server on an empty store, build the page
-  oh-sponge app call ID|DIR METHOD PATH [BODY|-]
+  oh-board app list            The apps, and where each one's folder is   [--json]
+  oh-board app check ID|DIR    Check coral.json, load the server on an empty store, build the page
+  oh-board app call ID|DIR METHOD PATH [BODY|-]
                                 Call the app's server as its page would, as you: GET items,
                                 POST items '{"text":"…"}'   [--type MIME] [--out FILE] [--json]
-  oh-sponge app logs ID|DIR     What its server printed, and the errors it and its pages hit
+  oh-board app logs ID|DIR     What its server printed, and the errors it and its pages hit
                                 [--limit N] [--json]
-  oh-sponge app serve ID|DIR    Serve it on 127.0.0.1 to try it   [--port N] [--json]
+  oh-board app serve ID|DIR    Serve it on 127.0.0.1 to try it   [--port N] [--json]
 `;
 
-/** `oh-sponge app …`. Returns the exit code. */
+/** `oh-board app …`. Returns the exit code. */
 export async function appCommand(argv: string[], ctx: AppCommandContext): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -117,14 +117,14 @@ export async function appCommand(argv: string[], ctx: AppCommandContext): Promis
 
 /** An app by its id in the apps folder, or by its folder's path. */
 function find(ctx: AppCommandContext, root: string, target: string | undefined): string {
-  if (!target) throw new AppError("Name the app: its id, such as checklist, or its folder's path. `oh-sponge app list` shows the apps.");
+  if (!target) throw new AppError("Name the app: its id, such as checklist, or its folder's path. `oh-board app list` shows the apps.");
   const byPath = target.includes("/") || target === "." || target === "..";
   if (!byPath && ID_PATTERN.test(target)) {
     const installed = join(root, target);
     if (existsSync(installed)) return installed;
     const here = resolve(ctx.cwd, target);
     if (existsSync(join(here, "coral.json"))) return here;
-    throw new AppError(`There is no app called ${target} in ${root}. \`oh-sponge app list\` shows the apps, and \`oh-sponge app new ${target}\` makes one.`);
+    throw new AppError(`There is no app called ${target} in ${root}. \`oh-board app list\` shows the apps, and \`oh-board app new ${target}\` makes one.`);
   }
   const path = resolve(ctx.cwd, target.startsWith("~/") ? join(ctx.env.HOME ?? homedir(), target.slice(2)) : target);
   if (!existsSync(path)) throw new AppError(`There is no folder at ${path}.`);
@@ -157,7 +157,7 @@ function list(ctx: AppCommandContext, root: string, json: boolean): number {
     return 0;
   }
   if (!apps.length) {
-    ctx.print(`No apps yet in ${root}. \`oh-sponge app new ID\` starts one; \`oh-sponge app guide\` says how they work.`);
+    ctx.print(`No apps yet in ${root}. \`oh-board app new ID\` starts one; \`oh-board app guide\` says how they work.`);
     return 0;
   }
   ctx.print(`Apps in ${root}:\n`);
@@ -177,7 +177,7 @@ function list(ctx: AppCommandContext, root: string, json: boolean): number {
 type Values = Record<string, string | boolean | undefined>;
 
 function make(ctx: AppCommandContext, root: string, id: string | undefined, values: Values): number {
-  if (!id) throw new AppError("new needs the app's id, which is also its folder's name: oh-sponge app new checklist --name \"Checklist\"");
+  if (!id) throw new AppError("new needs the app's id, which is also its folder's name: oh-board app new checklist --name \"Checklist\"");
   if (!ID_PATTERN.test(id)) throw new AppError(`An app's id takes lowercase letters, digits and dashes, up to 40, such as "reading-queue". "${id}" doesn't fit.`);
   const parent = typeof values.in === "string" ? resolve(ctx.cwd, values.in) : root;
   const folder = join(parent, id);
@@ -213,7 +213,7 @@ function make(ctx: AppCommandContext, root: string, id: string | undefined, valu
   readApp(folder);
   const ref = parent === root ? id : folder;
   ctx.print(`Made ${name} in ${folder}:\n${[...files.keys()].map((f) => `  ${f}`).join("\n")}\n`);
-  ctx.print(`Next: edit it, then \`oh-sponge app check ${ref}\`.${server ? ` \`oh-sponge app call ${ref} GET items\` calls its server, and` : ""} \`oh-sponge app serve ${ref}\` serves it to try.`);
+  ctx.print(`Next: edit it, then \`oh-board app check ${ref}\`.${server ? ` \`oh-board app call ${ref} GET items\` calls its server, and` : ""} \`oh-board app serve ${ref}\` serves it to try.`);
   if (parent !== root) ctx.print(`It is outside the apps folder (${root}), so OH doesn't show it as a tab, and its data is kept apart from an installed copy's. Copy the folder there to install it.`);
   return 0;
 }
@@ -329,7 +329,7 @@ const PAGE_ONLY_TEMPLATE = `import { useState } from "react";
 import "./style.css";
 
 // A page with no server keeps nothing: it starts fresh each time it opens.
-// Run \`oh-sponge app new\` without --no-server for an app that keeps data.
+// Run \`oh-board app new\` without --no-server for an app that keeps data.
 export default function App() {
   const [count, setCount] = useState(0);
   return (
@@ -481,7 +481,7 @@ function looksLikeText(body: Uint8Array): boolean {
 
 async function call(ctx: AppCommandContext, roots: { apps: string; data: string }, folder: string, args: string[], values: Values): Promise<number> {
   const [method, path, bodyArg] = args;
-  if (!method || !path) throw new AppError(`call needs a method and a path under api/: oh-sponge app call ${readApp(folder).id} GET items`);
+  if (!method || !path) throw new AppError(`call needs a method and a path under api/: oh-board app call ${readApp(folder).id} GET items`);
   if (!/^[A-Za-z]+$/.test(method)) throw new AppError(`${method} is not a method. Use GET, POST, PUT, PATCH or DELETE.`);
   let body: Uint8Array | string | undefined;
   if (bodyArg === "-") body = await ctx.readStdin(16 * 1024 * 1024);
@@ -585,14 +585,14 @@ async function serve(ctx: AppCommandContext, roots: { apps: string; data: string
 /** How many posts an app may make in an hour, so one on a timer can't bury For you. A named post replaces itself, so it may post more. */
 const POSTS_AN_HOUR = { new: 10, named: 60 };
 
-/** Who Sponge credits for an app's post: whoever made the call it came from, or the app itself. */
+/** Who Board credits for an app's post: whoever made the call it came from, or the app itself. */
 export function postedBy(caller: Caller | null): Principal {
-  if (!caller) return { kind: "automation", app: "oh-sponge", via: "app" };
+  if (!caller) return { kind: "automation", app: "oh-board", via: "app" };
   if (caller.kind === "agent") {
     const provider = caller.app === "claude-code" ? "anthropic" : caller.app === "codex" ? "openai" : undefined;
     return { kind: "agent", ...(provider ? { provider } : {}), ...(caller.app && /^[a-z][a-z0-9-]{0,39}$/.test(caller.app) ? { app: caller.app } : {}), via: "app" };
   }
-  return { kind: "human", app: "oh-sponge", via: "app" };
+  return { kind: "human", app: "oh-board", via: "app" };
 }
 
 /** `coral.post` for the app in `folder`: a title with an address, Markdown or a page of HTML, kept as a post under the app's name. */

@@ -1,5 +1,5 @@
 /**
- * For you: the short list Sponge's page opens on (RFC 0002, What the person sees).
+ * For you: the short list Board's page opens on (RFC 0002, What the person sees).
  *
  * 1. Posted to you: posts for the person from the last 14 days that are not archived, newest
  *    first. Posts from the session selected in OH come first.
@@ -7,7 +7,7 @@
  * 3. Keeps coming up: links agents sent the person in three or more sessions within 14 days that
  *    the person has not opened.
  *
- * Sponge never sees a link opened anywhere else, so for a link "opened" means opened from Sponge's
+ * Board never sees a link opened anywhere else, so for a link "opened" means opened from Board's
  * page (a row in `feedback`, feedback.ts) or marked read. The links are the reading list's: the
  * person's own PRs, CI runs and previews count only when saved on purpose.
  *
@@ -92,7 +92,7 @@ export function unseenPosts(store: LinksStore, now: Date): { thread: string; tit
 }
 
 /**
- * Links the person opened from Sponge's page. Opening a link records it once (feedback.ts), and
+ * Links the person opened from Board's page. Opening a link records it once (feedback.ts), and
  * `feedback_opened` (store.ts) holds just those rows.
  */
 export const OPENED = "opened(key) AS (SELECT DISTINCT j.value FROM feedback f, json_each(f.keys) j WHERE f.verdict = 'opened' AND f.by_kind = 'human')";

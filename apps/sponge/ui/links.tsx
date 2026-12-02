@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
 import type { Hit as ServerHit, View } from "../src/search.ts";
 import type { Relation, Sighting } from "../src/types.ts";
-import { api, highlight, openLink, plural, shortProject, typing, useRead, useSelection, useShell, words } from "./lib.tsx";
+import { RowActions, api, highlight, openLink, plural, shortProject, typing, useRead, useSelection, useShell, words } from "./lib.tsx";
 
 type Best = NonNullable<ServerHit["best"]> & { who: string };
 type Hit = Omit<ServerHit, "best"> & { best?: Best };
@@ -126,14 +126,14 @@ function Row({ hit, selected, expanded, terms, onSelect, onToggle, onArchive, on
         )}
         {expanded && <Sightings linkKey={l.key} />}
       </div>
-      <div className="row-actions">
+      <RowActions name={l.title || l.url}>
         <button type="button" className="c-button" onClick={onToggle}>
           {expanded ? "Less" : "Where"}
         </button>
         <button type="button" className="c-button" onClick={onArchive}>
           {l.archived ? "Unarchive" : "Archive"}
         </button>
-      </div>
+      </RowActions>
     </li>
   );
 }

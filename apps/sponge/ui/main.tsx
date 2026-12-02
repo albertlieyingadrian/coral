@@ -1,5 +1,5 @@
 /**
- * Sponge's page: For you, Posts, Notes and Links, over one stream of changes.
+ * Board's library: For you, Posts, Notes and Links, over one stream of changes.
  *
  * OH shows it beside a session and says which one: `?session=<OH session>` when it loads the page,
  * and `window.sponge.select(id)` when the person moves to another session. For you puts that
@@ -17,7 +17,7 @@ import { NotesView } from "./notes.tsx";
 import { PostsView } from "./posts.tsx";
 import { api, looksLikeUrl, ShellContext, useChanges, type Change, type Shell, type Tab } from "./lib.tsx";
 
-const LINK_SEARCH = "Search every link from every session, or paste one to save it";
+const LINK_SEARCH = "Search links or paste a URL";
 
 const TABS: { id: Tab; label: string; title: string; search: string; newer: string; keys: [string, string][] }[] = [
   {
@@ -47,7 +47,8 @@ const touches = (change: Change, tab: Tab) => (tab === "links" ? change.links : 
 declare global {
   interface Window {
     /** What OH calls on the page. */
-    sponge?: { select(session: string | null): void; show(tab: Tab): void };
+    board?: { select(session: string | null): void; show(tab: Tab): void };
+    sponge?: Window["board"];
   }
 }
 
@@ -113,10 +114,11 @@ function App() {
   );
 
   useEffect(() => {
-    window.sponge = { select: (id) => setSession(id || null), show: (t) => isTab(t) && shell.go(t) };
+    window.board = window.sponge = { select: (id) => setSession(id || null), show: (t) => isTab(t) && shell.go(t) };
     const hidden = () => document.visibilityState !== "visible" && fresh.clear();
     document.addEventListener("visibilitychange", hidden);
     return () => {
+      delete window.board;
       delete window.sponge;
       document.removeEventListener("visibilitychange", hidden);
     };
@@ -139,7 +141,7 @@ function App() {
   }, [tab]);
 
   useEffect(() => {
-    document.title = count ? `(${count}) Sponge` : "Sponge";
+    document.title = count ? `(${count}) Board` : "Board";
   }, [count]);
 
   useEffect(() => {
@@ -217,10 +219,10 @@ function App() {
         <div className="top-row">
           <div className="brand">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M6.5 9.5a3 3 0 0 0 4.2 0l2.3-2.3a3 3 0 0 0-4.2-4.2l-.8.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-              <path d="M9.5 6.5a3 3 0 0 0-4.2 0L3 8.8A3 3 0 0 0 7.2 13l.8-.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2.2" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M6.5 3v10m.5-6h7" stroke="currentColor" strokeWidth="1.4" />
             </svg>
-            Sponge
+            Board
           </div>
           <SearchField
             ref={searchRef}
@@ -245,7 +247,7 @@ function App() {
             </button>
           )}
         </div>
-        <nav className="tabs" aria-label="Sponge">
+        <nav className="tabs" aria-label="Board">
           {TABS.map((t, i) => (
             <button
               key={t.id}

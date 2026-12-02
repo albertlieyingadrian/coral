@@ -1,15 +1,15 @@
 /**
  * The file viewer: posts' files, served from a port of their own.
  *
- * A file post opens here rather than on Sponge's page, so nothing an agent posts can call Sponge:
- * it loads from another origin, and Sponge's API refuses other origins (`serveLocal` in
+ * A file post opens here rather than on Board's page, so nothing an agent posts can call Board:
+ * it loads from another origin, and Board's API refuses other origins (`serveLocal` in
  * @hraness/coral/serve). Each version's files sit under a folder of their own in the address,
  * `/<post id>.<signature>/`. The signature is made with a key that lives only as long as this
  * server, so an address can't be guessed, nothing lists posts, and an address from an earlier run
  * stops working.
  *
  * - An HTML page or an SVG runs its scripts in a sandbox: an origin of its own, no storage, and
- *   only its own post's files to load. No network, no other post, no Sponge.
+ *   only its own post's files to load. No network, no other post, no Board.
  * - Markdown becomes a page with scripts off.
  * - Anything else goes out as the type its name says, and is never read as a page.
  * - Only the files a post lists are served, and names match as a Mac matches them (case and
@@ -149,7 +149,7 @@ export function serveViewer(find: (id: string) => ViewedPost | null, options: Vi
 
   const common = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
   const message = (status: number, text: string, base: string | null) =>
-    new Response(page("Sponge", `<p class="note">${escape(text)}</p>`), {
+    new Response(page("Board", `<p class="note">${escape(text)}</p>`), {
       status,
       headers: { ...common, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": stillPolicy(base) },
     });
@@ -173,7 +173,7 @@ export function serveViewer(find: (id: string) => ViewedPost | null, options: Vi
       if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { ...common, Allow: "GET, HEAD" } });
       if (m[3] === undefined) return new Response(null, { status: 308, headers: { ...common, Location: base } });
       const post = find(id);
-      if (!post) return message(404, "This post is no longer in Sponge.", null);
+      if (!post) return message(404, "This post is no longer in Board.", null);
       if (!post.folder) return message(410, `The files of “${post.title}” are no longer on this Mac.`, null);
       let rel: string;
       try {

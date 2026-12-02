@@ -666,10 +666,10 @@ describe("serve --json", () => {
       // A file post opens from the viewer, on its own port.
       writeFileSync(join(dir, "report.html"), "<!doctype html><title>Report</title><p>Three packages fell under 80%.</p>");
       const made = JSON.parse(sponge("post", join(dir, "report.html"), "--as", "report", "--title", "Coverage report", "--why", "You asked for the numbers", "--json"));
-      expect(made).toMatchObject({ link: `oh-computer://sponge/post/${made.thread}`, markdown: `[Coverage report](oh-computer://sponge/post/${made.thread})` });
+      expect(made).toMatchObject({ link: `oh-computer://board/post/${made.thread}`, markdown: `[Coverage report](oh-computer://board/post/${made.thread})` });
       expect(sponge("show", made.link)).toContain(made.markdown);
       expect(await nextLine()).toMatchObject({ event: "attention", new: 3 });
-      expect(sponge("open", "report")).toContain("“Coverage report” in this session’s Sponge drawer.");
+      expect(sponge("open", "report")).toContain("“Coverage report” in this session’s Board drawer.");
       const opened = await nextLine();
       expect(opened).toMatchObject({ event: "open", kind: "file", title: "Coverage report", ohSession: "oh-7" });
       expect(String(opened.url)).toStartWith(`${address.files}/`);
@@ -704,9 +704,9 @@ describe("serve --json", () => {
       expect(sponge("open", ref("Board on the build box"))).toContain("The person can follow the external address from that tab.");
       expect(await nextLine()).toMatchObject({ event: "open", kind: "page", url: "http://192.168.1.20:8080/" });
       const preview = sponge("post", "http://127.0.0.1:4173/", "--title", "Preview of the fix", "--why", "You asked to try it");
-      expect(preview).toMatch(/\[Preview of the fix\]\(oh-computer:\/\/sponge\/post\/[0-9a-f]{16}\)\n$/);
+      expect(preview).toMatch(/\[Preview of the fix\]\(oh-computer:\/\/board\/post\/[0-9a-f]{16}\)\n$/);
       expect(await nextLine()).toMatchObject({ event: "attention", new: 5 });
-      expect(sponge("open", ref("Preview of the fix"))).toContain("“Preview of the fix” in this session’s Sponge drawer.");
+      expect(sponge("open", ref("Preview of the fix"))).toContain("“Preview of the fix” in this session’s Board drawer.");
       expect(await nextLine()).toMatchObject({ event: "open", kind: "page", url: "http://127.0.0.1:4173/" });
     } finally {
       serve.stdin.end();

@@ -1,5 +1,5 @@
 /**
- * The Sponge store: one SQLite file shared by every session on this device.
+ * The Board store: one SQLite file shared by every session on this device.
  *
  * - `sightings` is append-only. Rows are never edited; a sighting id is derived from its source,
  *   so indexing the same transcript twice, or merging another device's copy, adds nothing new.
@@ -14,6 +14,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
+import { nudgeBoard } from "./board-wake.ts";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { Clock } from "@hraness/coral/hlc";
@@ -242,7 +243,7 @@ const MIGRATIONS: Migration[] = [
         -- sightings_people, the query states this condition word for word and reads only the index.
         CREATE INDEX sightings_agent_sends ON sightings(at, key, session, by_kind, relation, coalesce(json_extract(by_json, '$.subagent'), 0))
           WHERE by_kind = 'agent' AND relation = 'sent' AND session IS NOT NULL AND coalesce(json_extract(by_json, '$.subagent'), 0) = 0;
-        -- Links the person opened from Sponge's page (OPENED in foryou.ts), without reading what
+        -- Links the person opened from Board's page (OPENED in foryou.ts), without reading what
         -- agents said about their searches.
         CREATE INDEX feedback_opened ON feedback(by_kind, keys) WHERE verdict = 'opened';
       `);
@@ -406,7 +407,7 @@ const OLDEST_READABLE = 3;
 /** A store opened to read is at a schema older than this build can read. */
 export class StoreOutdatedError extends Error {
   constructor(readonly found: number) {
-    super(`Sponge's store is from an older version (schema ${found}). It is upgraded the next time Sponge runs where it may write.`);
+    super(`Board's store is from an older version (schema ${found}). It is upgraded the next time Board runs where it may write.`);
   }
 }
 
@@ -598,7 +599,7 @@ export class LinksStore {
   // ---- writing sightings ----
 
   /** Add a sighting unless it is already stored, or, given `now`, already past its retention. */
-  private insertSighting(s: Sighting, now?: Date): boolean {
+  insertSighting(s: Sighting, now?: Date): boolean {
     const t = tier(s, this.owner);
     if (now && expired(t, s.at, this.retention, now)) return false;
     const result = this.db
@@ -631,7 +632,8 @@ export class LinksStore {
 
   /** Add what an extractor collected; returns how many sightings were new. */
   ingest(c: Collector, progress?: { path: string; ino: number; to: number; state?: unknown; expect: { ino: number; offset: number } | null }): number | null {
-    return write(this.db, () => {
+    let shareable = false;
+    const result = write(this.db, () => {
       if (progress) {
         const row = this.db.query("SELECT ino, offset FROM files WHERE path = ?").get(progress.path) as { ino: number; offset: number } | null;
         const same = row === null ? progress.expect === null : progress.expect !== null && row.ino === progress.expect.ino && row.offset === progress.expect.offset;
@@ -643,6 +645,7 @@ export class LinksStore {
       for (const s of c.sightings) if (this.insertSighting(s, now)) {
         added++;
         touched.add(s.key);
+        if (!s.secret && !s.action && s.by.kind === "human" && (s.relation === "sent" || s.relation === "saved")) shareable = true;
       }
       for (const s of c.sessions.values()) this.upsertSession(s);
       for (const key of touched) this.recompute(key);
@@ -652,6 +655,8 @@ export class LinksStore {
           .run(progress.path, progress.ino, progress.to, progress.state === undefined ? null : JSON.stringify(progress.state), now.toISOString());
       return added;
     });
+    if (shareable) nudgeBoard(this.db.filename);
+    return result;
   }
 
   // ---- retention ----
@@ -1195,6 +1200,7 @@ export class LinksStore {
       this.insertSighting(s);
       this.recompute(s.key);
     });
+    if (s.by.kind === "human" && !s.secret && !s.action) nudgeBoard(this.db.filename);
     return s;
   }
 
@@ -1215,10 +1221,11 @@ export class LinksStore {
       this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)").run(m.id, m.key, m.field, m.value, m.stamp, m.device);
       this.recomputeState(key);
     });
+    if (field !== "read") nudgeBoard(this.db.filename);
     return m;
   }
 
-  private recomputeState(key: string): void {
+  recomputeState(key: string): void {
     const latest = (field: MarkField) =>
       (this.db.query("SELECT value FROM marks WHERE key = ? AND field = ? ORDER BY stamp DESC LIMIT 1").get(key, field) as { value: string } | null)?.value;
     const archived = latest("archived");

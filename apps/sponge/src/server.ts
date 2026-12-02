@@ -1,5 +1,7 @@
 import { json, serveLocal, type Assets, type CallContext, type Served } from "@hraness/coral/serve";
 import { buildUi } from "./build.ts";
+import { nudgeBoard } from "./board-wake.ts";
+import { fileStatus, preferFile } from "./board-files.ts";
 import { StoreEvents, type Change } from "./events.ts";
 import { getSearch, recordFeedback, recordSearch, type Filters, type Who } from "./feedback.ts";
 import { FOR_PERSON, forYou, places } from "./foryou.ts";
@@ -22,7 +24,7 @@ function filtersOf(value: unknown): Filters {
 /** A person in the panel; the page cannot tell which session it sits under. */
 const PANEL: Who = { kind: "human", app: "panel" };
 /** The person, as the author of what they write in the page. */
-const PERSON: Principal = { kind: "human", app: "oh-sponge" };
+const PERSON: Principal = { kind: "human", app: "oh-board" };
 
 function query(url: URL): Query {
   const p = url.searchParams;
@@ -134,8 +136,15 @@ export function linksApi(store: LinksStore, events?: StoreEvents, viewer?: Viewe
  * (`view`) and where each file is (`filesAt` and the file's path).
  */
 function shower(store: LinksStore, viewer?: Viewer) {
+  const deviceName = (id: string) => {
+    if (id === store.device.id) return store.device.name;
+    if (!store.db.query("SELECT 1 FROM sqlite_master WHERE name='board_origins'").get()) return null;
+    return (store.db.query("SELECT name FROM board_origins WHERE device=?").get(id) as {name:string}|null)?.name ?? null;
+  };
   return <T extends PostView>(p: T) => ({
     ...p,
+    deviceName: deviceName(p.device),
+    ...(p.kind === "file" ? fileStatus(store,p.id,p.filesHere) : {}),
     link: p.kind === "note" ? null : postLink(p.thread, p.title).link,
     who: authorName(p.by),
     view: p.kind === "file" ? (viewer?.address(p) ?? null) : null,
@@ -162,10 +171,13 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
       return json({ seen: store.markForYouSeen(new Date(b.through)) });
     }
     // One post's newest version, for OH: a tab keeps the post's thread and asks for its address each
-    // time it loads, since the file viewer's addresses change when Sponge starts again.
+    // time it loads, since the file viewer's addresses change when Board starts again.
     if (request.method === "GET" && path === "/api/post") {
       const thread = (url.searchParams.get("thread") ?? "").slice(0, 64);
-      const view = thread ? store.posts.view(thread) : null;
+      const version = url.searchParams.get("version");
+      const view = thread ? store.posts.view(thread,version) : null;
+      if (view?.kind === "file" && !view.filesHere) preferFile(store,view.id);
+      if (!view && /^(?:[0-9a-f]{16}|n[0-9a-f]{15})$/.test(thread)) nudgeBoard(store.db.filename);
       return view && view.kind !== "note" ? json({ post: shown(view) }) : json({ error: "There is no such post." }, 404);
     }
     if (request.method === "GET" && path === "/api/posts") {
@@ -200,7 +212,7 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
       const text = typeof b.text === "string" ? b.text.trim() : "";
       const scope = typeof b.scope === "string" && b.scope ? b.scope : null;
       const place = scope === null ? "this Mac" : places(store).places.find((p) => p.scope === scope)?.place;
-      if (place === undefined) return json({ error: "Sponge doesn't know that place. Pick one from the list." }, 400);
+      if (place === undefined) return json({ error: "Board doesn't know that place. Pick one from the list." }, 400);
       try {
         const e = newEnvelope(PERSON, undefined, undefined, store.now());
         const note = checkPost({ id: e.id, at: e.at, by: e.by, kind: "note", title: noteTitle(text), body: text, scope, place });
@@ -240,7 +252,7 @@ function linksCalls(store: LinksStore, viewer?: Viewer) {
     if (request.method === "GET" && path === "/api/stats") return json({ ...store.stats(), device: store.device });
     if (request.method === "POST" && path === "/api/save") {
       const b = await body(request);
-      const s = store.save({ url: String(b.url ?? ""), note: b.note ? String(b.note) : undefined, title: b.title ? String(b.title) : undefined, by: { kind: "human", app: "oh-sponge" }, source: "ui" });
+      const s = store.save({ url: String(b.url ?? ""), note: b.note ? String(b.note) : undefined, title: b.title ? String(b.title) : undefined, by: { kind: "human", app: "oh-board" }, source: "ui" });
       return s ? json({ sighting: s, link: store.link(s.key) }) : json({ error: "That is not a web address." }, 400);
     }
     // A person opened a result. After a search, that search is recorded as a find (feedback.ts);
@@ -274,7 +286,7 @@ export interface ServeLinksOptions {
   port?: number;
   /** The file viewer's port; any free one by default. */
   filesPort?: number;
-  /** The built page, when the program carries it (a compiled oh-sponge); otherwise it is built now. */
+  /** The built page, when the program carries it (a compiled oh-board); otherwise it is built now. */
   assets?: Assets;
   /** How to keep the store current while serving (live.ts); false to serve the store as it is. */
   live?: LiveOptions | false;

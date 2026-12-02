@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * oh-sponge: the reading list every session on this Mac shares.
+ * oh-board: the reading list every session on this Mac shares.
  */
 import { DropUnavailableError, putRecord } from "@hraness/coral/drop";
 import type { Assets } from "@hraness/coral/serve";
@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { AppRuntime } from "./app-commands.ts";
+import { flushBoardWake } from "./board-wake.ts";
 import { loadConfig } from "./config.ts";
 import { SEARCH_ID, TRIAL, formatReport, getSearch, localMidnight, newSearchId, recordSearch, report, type Verdict, type Who } from "./feedback.ts";
 import { ago, when } from "./format.ts";
@@ -32,56 +33,56 @@ import skill from "../SKILL.md" with { type: "text" };
 declare const SPONGE_REVISION: string | undefined;
 export const VERSION = `${pkg.version}${typeof SPONGE_REVISION === "string" ? ` (${SPONGE_REVISION})` : " (source)"}`;
 
-export const DB_PATH = process.env.OH_SPONGE_DB ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "oh", "sponge", "sponge.sqlite");
+export const DB_PATH = process.env.OH_BOARD_DB ?? process.env.OH_SPONGE_DB ?? join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "oh", "sponge", "sponge.sqlite");
 
-const HELP = `oh-sponge: what the sessions on this Mac share with the person and with each other:
+const HELP = `oh-board: what the sessions share with the person and with each other:
 pages and files agents made for the person, notes sessions leave for the next one, and every
 link people and agents sent, opened and saved, with who, when and what was said around them.
 
 Before unfamiliar work in a repository:
-  oh-sponge brief               Notes, links the person sent and recent posts for this repository
+  oh-board brief               Notes, links the person sent and recent posts for this repository
 
 Show the person something, or tell later sessions something:
-  oh-sponge post FILE…|FOLDER|URL|- --title TEXT --why TEXT
-                                Put files, a page you serve or a link in the person's Sponge
+  oh-board post FILE…|FOLDER|URL|- --title TEXT --why TEXT
+                                Put files, a page you serve or a link in the person’s Board
       --as NAME                 Keep one post current: posting to the name again adds a version
       --type md|html|txt|csv|json|svg   What - (standard input) holds
       --open                    Show it in a tab at once (only when the person asked to see it)
-  oh-sponge note TEXT           Leave a fact for later sessions in this repository   [--global]
+  oh-board note TEXT           Leave a fact for later sessions in this repository   [--global]
       --as NAME                 Keep one note current: a note to the same name takes its place
-  oh-sponge posts [WORDS]       Posts, newest first   [--repo] [--notes] [--since 7d] [--all]
-  oh-sponge show NAME|ID        One post: why, from where, its files' paths and other versions
-  oh-sponge copy NAME|ID DIR    Copy a post's files into a new or empty folder, to start from them
-  oh-sponge open NAME|ID        Show a post in a tab beside this session (only when the person asked)
-  oh-sponge close NAME|ID       Close that tab when the person no longer needs it
-  oh-sponge panel show|hide     Show or hide this session's Sponge drawer
-  oh-sponge panel focus [POST]  Focus the library, or an already open post tab
-  oh-sponge panel open|close POST    Open or close a post here by its name, id or Sponge link
-  oh-sponge pin|unpin|archive|unarchive NAME|ID     oh-sponge rename NAME|ID TITLE
-  oh-sponge guide               What to post, what to keep out, and how to read notes
+  oh-board posts [WORDS]       Posts, newest first   [--repo] [--notes] [--since 7d] [--all]
+  oh-board show NAME|ID        One post: why, from where, its files' paths and other versions
+  oh-board copy NAME|ID DIR    Copy a post's files into a new or empty folder, to start from them
+  oh-board open NAME|ID        Show a post in a tab beside this session (only when the person asked)
+  oh-board close NAME|ID       Close that tab when the person no longer needs it
+  oh-board panel show|hide     Show or hide this session's Board drawer
+  oh-board panel focus [POST]  Focus the library, or an already open post tab
+  oh-board panel open|close POST    Open or close a post here by its name, id or Board link
+  oh-board pin|unpin|archive|unarchive NAME|ID     oh-board rename NAME|ID TITLE
+  oh-board guide               What to post, what to keep out, and how to read notes
 
 Links:
-  oh-sponge search WORDS…       Find links by title, address or the conversation around them
-  oh-sponge recent              The reading list, newest first
-  oh-sponge show URL            Who sent or opened one link, when, and what was said
-  oh-sponge add URL             Save a link   [--note TEXT] [--title TEXT] [--by human]
-  oh-sponge archive URL         Take a link off the reading list (unarchive URL puts it back)
-  oh-sponge rename URL TITLE    Give a link a better title
+  oh-board search WORDS…       Find links by title, address or the conversation around them
+  oh-board recent              The reading list, newest first
+  oh-board show URL            Who sent or opened one link, when, and what was said
+  oh-board add URL             Save a link   [--note TEXT] [--title TEXT] [--by human]
+  oh-board archive URL         Take a link off the reading list (unarchive URL puts it back)
+  oh-board rename URL TITLE    Give a link a better title
 
-  oh-sponge index               Read new transcript lines now   [--all] [--rebuild-derived]
-  oh-sponge serve               Start Sponge's page on 127.0.0.1   [--port N] [--files-port N] [--json]
-  oh-sponge prune               Drop what the retention rules no longer keep   [--dry-run]
-  oh-sponge stats | export [FILE] | import FILE
+  oh-board index               Read new transcript lines now   [--all] [--rebuild-derived]
+  oh-board serve               Start Board's page on 127.0.0.1   [--port N] [--files-port N] [--json]
+  oh-board prune               Drop what the retention rules no longer keep   [--dry-run]
+  oh-board stats | export [FILE] | import FILE
 
 Say how a search went. Every search and recent prints an id such as s7k2m9p:
-  oh-sponge feedback ID N…      Result N was what you needed
-  oh-sponge feedback ID none    None was   [--found URL]  where the answer turned out to be
+  oh-board feedback ID N…      Result N was what you needed
+  oh-board feedback ID none    None was   [--found URL]  where the answer turned out to be
       add to either: --noise N,…  results that should not have come up;  --note TEXT
-  oh-sponge feedback --note TEXT   Anything else about Sponge
-  oh-sponge report              How the trial is going: finds, misses, store size   [--since 7d] [--json]
+  oh-board feedback --note TEXT   Anything else about Board
+  oh-board report              How the trial is going: finds, misses, store size   [--since 7d] [--json]
 
 Apps: small tools you make for the person, kept as folders that OH shows as tabs, each with a
-page and a store of its own. \`oh-sponge app guide\` says how to make one; \`oh-sponge app help\`
+page and a store of its own. \`oh-board app guide\` says how to make one; \`oh-board app help\`
 lists the commands.
 
 Filters for search and recent:
@@ -95,9 +96,9 @@ Filters for search and recent:
 
 search and recent read new transcript lines first (up to about 2 seconds); --no-index skips that.
 
-In a sandbox that may not write Sponge's store, brief, search, recent, posts, show, copy, stats,
+In a sandbox that may not write Board's store, brief, search, recent, posts, show, copy, stats,
 report, export and guide still read it, and post, note, add, archive, unarchive, rename, pin,
-unpin, open, close and feedback are handed in through a temporary folder: Sponge applies them the
+unpin, open, close and feedback are handed in through a temporary folder: Board applies them the
 next time it runs outside the sandbox. index, prune, import and serve need to run outside it.
 
 What is kept (change the days under "retention" in ~/.config/oh/sponge.json):
@@ -129,7 +130,7 @@ const VERB = { sent: "sent", visited: "opened", mentioned: "mentioned", saved: "
 export function caller(env = process.env): { by: Principal; session?: string } {
   if (env.CLAUDECODE === "1" || env.CLAUDE_CODE_SESSION_ID) return { by: { kind: "agent", provider: "anthropic", app: "claude-code" }, session: env.CLAUDE_CODE_SESSION_ID };
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_SESSION_ID) return { by: { kind: "agent", provider: "openai", app: "codex" }, session: env.CODEX_THREAD_ID ?? env.CODEX_SESSION_ID };
-  return { by: { kind: "human", app: "oh-sponge" } };
+  return { by: { kind: "human", app: "oh-board" } };
 }
 
 /** The caller, as feedback records it. */
@@ -182,8 +183,8 @@ export interface Access {
 }
 
 /**
- * Commands that only show what is there. Where Sponge has no store yet and nothing waits to be taken
- * in, they make none: Sponge's first use on a Mac is the person opening it, or a session leaving
+ * Commands that only show what is there. Where Board has no store yet and nothing waits to be taken
+ * in, they make none: Board's first use on a Mac is the person opening it, or a session leaving
  * something or looking for a link, never a session that only looks, as the OH session card asks every
  * session to before unfamiliar work. `guide` doesn't open the store at all.
  */
@@ -193,7 +194,7 @@ function openAccess(readOnly = false, onlyLooks = false): Access {
   const config = loadConfig();
   const folders = spongeDropFolders(DB_PATH);
   if (onlyLooks && !existsSync(DB_PATH) && !waitingCount(folders))
-    return { store: null, writable: false, missing: true, unreadable: "Sponge has nothing on this Mac yet.", folders };
+    return { store: null, writable: false, missing: true, unreadable: "Board has nothing on this Mac yet.", folders };
   if (!readOnly && storeIsWritable(DB_PATH)) {
     try {
       return { store: new LinksStore(DB_PATH, config.owner, { retention: config.retention }), writable: true, folders };
@@ -207,7 +208,7 @@ function openAccess(readOnly = false, onlyLooks = false): Access {
     if (error instanceof StoreMissingError)
       return {
         store: null, writable: false, folders,
-        unreadable: `Sponge has no store on this Mac yet, and this session may not create it (${DB_PATH}). It is made the first time Sponge runs outside a sandbox: open the Sponge panel in OH, or run \`oh-sponge index\` in a terminal.`,
+        unreadable: `Board has no store on this Mac yet, and this session may not create it (${DB_PATH}). It is made the first time Board runs outside a sandbox: open the Board panel in OH, or run \`oh-board index\` in a terminal.`,
       };
     if (error instanceof StoreOutdatedError) return { store: null, writable: false, folders, unreadable: error.message };
     throw error;
@@ -240,6 +241,7 @@ export async function withAccess<T>(open: (readOnly: boolean) => Access, body: (
     }
   } finally {
     access?.store?.close();
+    await flushBoardWake();
   }
 }
 
@@ -248,7 +250,7 @@ const HANDED_IN = posts.HANDED_IN;
 /** This session may write neither the store nor any folder a record could wait in. */
 class NowhereToWriteError extends Error {
   constructor() {
-    super("This session may not write Sponge's store or a temporary folder, so nothing was recorded. Ask to run this command outside the sandbox.");
+    super("This session may not write Board's store or a temporary folder, so nothing was recorded. Ask to run this command outside the sandbox.");
   }
 }
 
@@ -258,7 +260,7 @@ async function freshen(store: LinksStore, budgetMs: number, quiet: boolean): Pro
   // A search waits for the store's prune and upkeep a quarter of a second at most; the helper, or the next command, does the rest.
   const r = await indexTranscripts(store, { sinceMs: Date.now() - config.backfillDays * 864e5, budgetMs, pruneBudgetMs: 250 });
   if (!quiet && (r.remaining > 0 || first))
-    console.error(`(${r.remaining} transcripts not read yet${first ? "; this is the first run" : ""}. Run \`oh-sponge index\` once to read them all.)`);
+    console.error(`(${r.remaining} transcripts not read yet${first ? "; this is the first run" : ""}. Run \`oh-board index\` once to read them all.)`);
 }
 
 /** Apply a record here, or hand it in when this session may not write the store. Null means handed in. */
@@ -294,7 +296,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
   };
   /** The store, for a command that only works where the store may be written. */
   const writing = (): LinksStore => {
-    if (!access.writable || !access.store) throw new Error(`\`oh-sponge ${command}\` changes Sponge's store, and this session may only read it (${DB_PATH}). Run it outside the sandbox.`);
+    if (!access.writable || !access.store) throw new Error(`\`oh-board ${command}\` changes Board's store, and this session may only read it (${DB_PATH}). Run it outside the sandbox.`);
     return access.store;
   };
   const envelope = () => {
@@ -303,7 +305,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
   };
   const commit = (record: SpongeRecord, files: GatheredFile[] = []): Applied | null => commitWith(access, record, files);
 
-  // What sandboxed sessions handed in since Sponge last ran where it may write.
+  // What sandboxed sessions handed in since Board last ran where it may write.
   if (access.writable && access.store) {
     try {
       takeIn(access.store, access.folders);
@@ -358,7 +360,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       const store = reading();
       if (access.writable && !flag("no-index")) await freshen(store, 2000, quiet);
       const text = command === "search" ? rest.join(" ") : "";
-      if (command === "search" && !text.trim()) throw new Error("search needs words: oh-sponge search bun sqlite fts");
+      if (command === "search" && !text.trim()) throw new Error("search needs words: oh-board search bun sqlite fts");
       const view = command === "recent" ? (q.view ?? "reading") : q.view;
       const hits = command === "search" ? search(store, { ...q, text }) : list(store, { ...q, view });
       const words = terms(text);
@@ -378,15 +380,15 @@ async function run(access: Access, command: string, rest: string[], values: Valu
         if (!flag("quiet"))
           console.error(
             error instanceof NowhereToWriteError
-              ? "(This search was not recorded: this session may not write Sponge's store or a temporary folder.)"
+              ? "(This search was not recorded: this session may not write Board's store or a temporary folder.)"
               : `(This search was not recorded: ${error instanceof Error ? error.message : error})`,
           );
       }
       if (!access.writable && !quiet) {
         const last = store.lastIndexedAt();
-        // While Sponge's panel is open the store is seconds behind; say so only when it is not.
+        // While Board's panel is open the store is seconds behind; say so only when it is not.
         if (!last || Date.now() - Date.parse(last) > 120_000)
-          console.error(`(This session may only read Sponge's store, so new transcript lines were not read first. ${last ? `They were last read ${ago(last)}.` : "None have been read yet."})`);
+          console.error(`(This session may only read Board's store, so new transcript lines were not read first. ${last ? `They were last read ${ago(last)}.` : "None have been read yet."})`);
       }
       if (flag("json")) {
         console.log(JSON.stringify({ search: id ?? null, hits: hits.map((h) => hitJson(h, words)) }, null, 2));
@@ -400,8 +402,8 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       if (id)
         console.log(
           hits.length
-            ? `\nSearch ${id}. Once you know, say how it went: \`oh-sponge feedback ${id} N\` if result N was what you needed, or \`oh-sponge feedback ${id} none --found URL\` with where the answer was.`
-            : `\nSearch ${id}. If you find it elsewhere: \`oh-sponge feedback ${id} none --found URL\`.`,
+            ? `\nSearch ${id}. Once you know, say how it went: \`oh-board feedback ${id} N\` if result N was what you needed, or \`oh-board feedback ${id} none --found URL\` with where the answer was.`
+            : `\nSearch ${id}. If you find it elsewhere: \`oh-board feedback ${id} none --found URL\`.`,
         );
       return 0;
     }
@@ -431,7 +433,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     }
     case "add": {
       const url = rest[0];
-      if (!url) throw new Error("add needs an address: oh-sponge add https://… --note 'why it matters'");
+      if (!url) throw new Error("add needs an address: oh-board add https://… --note 'why it matters'");
       const c = canonicalize(url.trim());
       if (!c) throw new Error(`Not a web address: ${url}`);
       const e = envelope();
@@ -502,7 +504,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       const noiseNumbers = option("noise")?.split(",").map((t) => t.trim()).filter(Boolean) ?? [];
       const foundGiven = option("found");
       if (!s && (numbers.length || none || noiseNumbers.length || foundGiven))
-        throw new Error("Result numbers, none, --noise and --found need the search id first: oh-sponge feedback s7k2m9p 2");
+        throw new Error("Result numbers, none, --noise and --found need the search id first: oh-board feedback s7k2m9p 2");
       const pick = (n: string) => {
         const i = Number(n);
         if (!Number.isInteger(i) || i < 1 || i > s!.results.length)
@@ -514,7 +516,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       if (keys.length && (none || foundGiven)) throw new Error("Give the result numbers that helped, or none, not both.");
       const verdict: Exclude<Verdict, "opened"> = keys.length ? "helped" : none || foundGiven ? "missed" : "note";
       const note = option("note")?.trim() ? scrubText(option("note")!.trim()).slice(0, 2000) : undefined;
-      if (verdict === "note" && !noise.length && !note) throw new Error("feedback needs result numbers, none, --noise or --note. See oh-sponge help.");
+      if (verdict === "note" && !noise.length && !note) throw new Error("feedback needs result numbers, none, --noise or --note. See oh-board help.");
       const found = foundGiven ? canonicalize(foundGiven.trim()) : null;
       if (foundGiven && !found) throw new Error(`Not a web address: ${foundGiven}`);
       const applied = commit({ ...envelope(), kind: "feedback", search: s?.id, verdict, keys, noise, found: found?.url, note });
@@ -532,8 +534,8 @@ async function run(access: Access, command: string, rest: string[], values: Valu
         return 0;
       }
       const placed =
-        r.where === "in Sponge" ? ` Sponge had it before your search${r.rank ? ` and ranked it ${r.rank}` : ", but this search doesn't bring it up"}.`
-        : r.where === "not in Sponge yet" ? " Sponge hadn't seen it before your search." : "";
+        r.where === "in Sponge" ? ` Board had it before your search${r.rank ? ` and ranked it ${r.rank}` : ", but this search doesn't bring it up"}.`
+        : r.where === "not in Sponge yet" ? " Board hadn't seen it before your search." : "";
       console.log(r.added ? `Recorded: ${said}.${placed}` : `Already recorded: ${said}.`);
       return 0;
     }
@@ -567,7 +569,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       const r = flag("dry-run") ? store.prune({ dryRun: true }) : (await store.pruneGently())!;
       if (flag("json")) console.log(JSON.stringify(r));
       else if (r.waitedFor)
-        console.log("Nothing pruned yet: Sponge is still bringing the store up to date for settings another program read. It prunes once that is done.");
+        console.log("Nothing pruned yet: Board is still bringing the store up to date for settings another program read. It prunes once that is done.");
       else {
         const dry = flag("dry-run");
         console.log(`${dry ? "Would drop" : "Dropped"} ${r.sightings} sightings and ${r.searches} old searches nobody judged; ${r.links} links ${dry ? "would leave" : "left"} the store.`);
@@ -617,7 +619,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
         served.events.onTab(({ what, ...request }) => line({ event: what, ...request }));
         // Asks from just before it started, such as the post whose `--open` got OH to start it.
         for (const { what, ...request } of served.events.recentRequests()) line({ event: what, ...request });
-      } else console.log(`Sponge is at ${served.url}\nPosted files open from ${served.files.origin}.\nStop with Control-C.`);
+      } else console.log(`Board is at ${served.url}\nPosted files open from ${served.files.origin}.\nStop with Control-C.`);
       await new Promise<void>((resolve) => {
         const stop = () => void served.close().then(resolve, resolve);
         process.once("SIGINT", stop);
@@ -634,7 +636,24 @@ async function run(access: Access, command: string, rest: string[], values: Valu
 }
 
 export async function main(argv = process.argv.slice(2), options: { assets?: Assets; appRuntime?: AppRuntime } = {}): Promise<number> {
-  // `oh-sponge app …` has options of its own, and opens Sponge's store only when an app posts. Its
+  if (argv[0] === "sync") {
+    try {
+      const op = argv[1];
+      if (argv.length !== 2 || !op) throw new Error("Board sync needs one operation.");
+      if (op === "version") { console.log('{"v":1,"board_post":true}'); return 0; }
+      const { boardSync, CATALOG_BYTES } = await import("./board-sync.ts");
+      const input = op === "peers" ? {} : JSON.parse(new TextDecoder().decode(await readStdin(CATALOG_BYTES + 512)));
+      const config = loadConfig();
+      const store = new LinksStore(DB_PATH, config.owner, { retention: config.retention });
+      try { console.log(JSON.stringify(boardSync(store, op, input))); }
+      finally { store.close(); await flushBoardWake(); }
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Invalid Board sync request.");
+      return 1;
+    }
+  }
+  // `oh-board app …` has options of its own, and opens Board's store only when an app posts. Its
   // runtime loads only for it, so search, recent and the rest start as fast as before.
   const first = argv.findIndex((a) => !a.startsWith("-"));
   if (first >= 0 && argv[first] === "app") {
@@ -670,7 +689,7 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
   });
   const [command, ...rest] = positionals;
   if (values.version || command === "version") {
-    console.log(`oh-sponge ${VERSION}`);
+    console.log(`oh-board ${VERSION}`);
     return 0;
   }
   if (!command || values.help || command === "help") {

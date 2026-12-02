@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, cx, timeAgo, useKeys } from "@hraness/coral/ui";
 import type { ForYou, ForYouLink, Section as Listed } from "../src/foryou.ts";
 import { PostRow, usePostActions } from "./posts.tsx";
-import { openLink, plural, typing, useRead, useSelection, useShell, type Post, type Tab } from "./lib.tsx";
+import { RowActions, openLink, plural, typing, useRead, useSelection, useShell, type Post, type Tab } from "./lib.tsx";
 
 type Data = Omit<ForYou, "posted"> & { posted: Listed<Post> };
 
@@ -58,11 +58,11 @@ function LinkRow({ link, selected, onSelect, onOpen, onArchive }: { link: ForYou
         </div>
         {link.note && <p className="note">{link.note}</p>}
       </div>
-      <div className="row-actions">
+      <RowActions name={link.title || link.url}>
         <button type="button" className="c-button" onClick={onArchive}>
           Archive
         </button>
-      </div>
+      </RowActions>
     </li>
   );
 }
@@ -166,7 +166,7 @@ export function ForYouView({ tick, session, first, fresh, onCount }: {
             more={data.posted.more}
             moreIn="Posts"
             onMore={go("posts")}
-            empty="Nothing in the last 14 days. When an agent makes something for you, a page, a report or a link, it shows up here."
+            empty="No posts in the last two weeks."
           >
             {posts.map((p) => (
               <PostRow
@@ -188,7 +188,7 @@ export function ForYouView({ tick, session, first, fresh, onCount }: {
             more={data.fromYou.more}
             moreIn="Links"
             onMore={go("links")}
-            empty="Links you send or save in any session wait here for 30 days, until you open them."
+            empty="Links you send or save appear here until you open them."
           >
             {mine.map((l) => (
               <LinkRow
@@ -206,7 +206,7 @@ export function ForYouView({ tick, session, first, fresh, onCount }: {
             more={data.comingUp.more}
             moreIn="Links"
             onMore={go("links")}
-            empty="Links agents send you in three or more sessions within two weeks show up here."
+            empty="Links shared in three or more sessions appear here."
           >
             {coming.map((l) => (
               <LinkRow

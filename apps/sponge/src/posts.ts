@@ -53,7 +53,7 @@ export const POST_NAME = /^[a-z0-9][a-z0-9._-]{0,59}$/;
 /** A post id is the id of the record that made it. A named thread's id is derived from its repository and name. */
 export const POST_ID = /^[0-9a-f]{16}$/;
 export const THREAD_ID = /^(?:[0-9a-f]{16}|n[0-9a-f]{15})$/;
-const POST_LINK_PREFIX = "oh-computer://sponge/post/";
+const POST_LINK_PREFIX = "oh-computer://board/post/";
 
 /** A link to the thread stays the same when the viewer moves or a session posts a new version. */
 export function postLink(thread: string, title: string): { link: string; markdown: string } {
@@ -63,9 +63,7 @@ export function postLink(thread: string, title: string): { link: string; markdow
 }
 
 export function linkedThread(ref: string): string | null {
-  if (!ref.startsWith(POST_LINK_PREFIX)) return null;
-  const thread = ref.slice(POST_LINK_PREFIX.length);
-  return THREAD_ID.test(thread) ? thread : null;
+  return /^oh-computer:\/\/(?:board|sponge)\/post\/([0-9a-f]{16}|n[0-9a-f]{15})$/.exec(ref)?.[1] ?? null;
 }
 
 /** OSC 8 makes the same visible Markdown clickable in OH's terminal. A pipe gets plain text. */

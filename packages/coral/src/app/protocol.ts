@@ -5,7 +5,7 @@
  * the body a piece at a time (`pull`, then `chunk` or `end`), so a slow reader holds the server
  * back instead of filling memory. `ping` must get a `pong` while calls are open: a server whose
  * thread is held answers no ping, and the host restarts it. The app asks its host for something,
- * such as a post to Sponge, with `host`, and the answer comes back as `answer`.
+ * such as a post to Board, with `host`, and the answer comes back as `answer`.
  */
 import type { AppInfo, Caller } from "./contract.ts";
 

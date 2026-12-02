@@ -1,11 +1,12 @@
 {
-  "name": "@hraness/oh-sponge",
+  "name": "@hraness/oh-board",
   "version": "0.1.0",
-  "description": "One reading list for every session: the links people and agents send, open and save, with who and where.",
+  "description": "Posts, files, notes and saved links for OH sessions and paired devices.",
   "license": "MIT",
   "private": true,
   "type": "module",
   "bin": {
+    "oh-board": "./src/cli.ts",
     "oh-sponge": "./src/cli.ts"
   },
   "scripts": {

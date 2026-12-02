@@ -6,7 +6,7 @@ import { tempDir } from "./fixture.ts";
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const dir = tempDir("sponge-compile-");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const outfile = join(dir, "oh-sponge");
+const outfile = join(dir, "oh-board");
 // No Bun on PATH and no source next to it: only what the program carries. Its own drop folder, so
 // `serve` makes none in this Mac's temporary folders, Claude Code's included.
 const env = { PATH: "/usr/bin:/bin", HOME: join(dir, "home"), OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"), OH_SPONGE_CONFIG: join(dir, "none.json"), OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts"), OH_SPONGE_DROP: join(dir, "drop") };
@@ -43,10 +43,10 @@ describe("a compiled oh-sponge", () => {
   test("runs on its own and serves the page it carries", async () => {
     compile();
     const version = Bun.spawnSync([outfile, "--version"], { env, cwd: dir });
-    expect(version.stdout.toString()).toBe("oh-sponge 0.1.0 (test-rev)\n");
+    expect(version.stdout.toString()).toBe("oh-board 0.1.0 (test-rev)\n");
     // The guide is the skill, carried inside the program for sessions that have no skill installed.
     const guide = Bun.spawnSync([outfile, "guide"], { env, cwd: dir });
-    expect(guide.stdout.toString()).toStartWith("# oh-sponge\n");
+    expect(guide.stdout.toString()).toStartWith("# oh-board\n");
 
     const child = Bun.spawn([outfile, "serve", "--json"], { env, cwd: dir, stdin: "pipe", stdout: "pipe" });
     // One JSON value a line: the address first, then events.
@@ -54,7 +54,7 @@ describe("a compiled oh-sponge", () => {
     const { url } = (await nextLine()) as { url: string };
     expect(await nextLine()).toMatchObject({ event: "attention", new: 0 });
     const html = await fetch(url).then((r) => r.text());
-    expect(html).toContain("<title>Sponge</title>");
+    expect(html).toContain("<title>Board</title>");
     expect(html).toContain('<meta name="color-scheme" content="light dark">');
     const css = await fetch(new URL("app.css", url)).then((r) => r.text());
     expect(css.replace(/\s/g, "")).toContain("@media(prefers-color-scheme:light)");

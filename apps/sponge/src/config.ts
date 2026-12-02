@@ -11,13 +11,13 @@ export interface LinksConfig {
   backfillDays: number;
   /** How long each kind of sighting is kept (see retention.ts). */
   retention: Retention;
-  /** The day a trial started (YYYY-MM-DD), for `oh-sponge report`. */
+  /** The day a trial started (YYYY-MM-DD), for `oh-board report`. */
   trial?: { start: string };
 }
 
 export const CONFIG_PATH = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "oh", "sponge.json");
 
-export function loadConfig(path = process.env.OH_SPONGE_CONFIG ?? CONFIG_PATH): LinksConfig {
+export function loadConfig(path = process.env.OH_BOARD_CONFIG ?? process.env.OH_SPONGE_CONFIG ?? CONFIG_PATH): LinksConfig {
   const fallback: LinksConfig = { owner: { github: [], sites: [] }, backfillDays: 60, retention: { ...DEFAULT_RETENTION } };
   if (!existsSync(path)) return fallback;
   const raw = JSON.parse(readFileSync(path, "utf8"));

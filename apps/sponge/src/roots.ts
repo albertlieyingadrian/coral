@@ -33,7 +33,7 @@ export function rootsIn(dir: string): Root[] {
  * `codex/sessions`, so a test or a demo store never reads the real ones.
  */
 export function discoverRoots(home = homedir(), env: Record<string, string | undefined> = process.env): Root[] {
-  const only = env.OH_SPONGE_TRANSCRIPTS;
+  const only = env.OH_BOARD_TRANSCRIPTS ?? env.OH_SPONGE_TRANSCRIPTS;
   const candidates: Root[] = only
     ? rootsIn(only)
     : [

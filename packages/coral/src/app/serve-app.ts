@@ -3,7 +3,7 @@
  * `coral/`: React, the UI kit, the page helpers, OH's look and an event stream.
  *
  * - Each app gets a server and a port of its own, so pages of different apps are different
- *   origins and can't reach each other, Sponge or OH.
+ *   origins and can't reach each other, Board or OH.
  * - Every address is under a random path made for this run, the Host must name this server, and a
  *   call that changes something must come from the app's own page (`refusal` in ../serve.ts).
  * - A page runs under a policy that allows only its own scripts: the ones in its folder, and inline
@@ -13,7 +13,7 @@
  *   reloads open pages once the new code is ready. Loading a page also looks at the folder first,
  *   so a reload shows what is on disk even when an event was missed.
  * - Pages hear when the app's data changes, whether the app's server, another page or an agent's
- *   `oh-sponge app call` wrote it.
+ *   `oh-board app call` wrote it.
  */
 import type { BunPlugin, Server } from "bun";
 import { createHash, randomBytes } from "node:crypto";
@@ -47,7 +47,7 @@ export interface ServeAppOptions {
   watch?: boolean;
   /** What the app's server may ask of its host, such as `post`. */
   host?: HostFunctions;
-  /** Keep the app's log in its data folder, for `oh-sponge app logs`. On by default. */
+  /** Keep the app's log in its data folder, for `oh-board app logs`. On by default. */
   log?: boolean;
   /** Everything that happens: what the server printed, problems, data changes and reloads. */
   onEvent?(event: AppEvent): void;

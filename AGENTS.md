@@ -11,7 +11,7 @@
 ## Layout
 
 - `packages/coral`: the library (`sqlite`, `drop`, `hlc`, `serve`, `ui`) and the app runtime (`app`, and `page` for an app's page).
-- `apps/sponge`: Sponge, its `oh-sponge` command, its reading-list page (`ui/`), its agent skill (`SKILL.md`) and the apps guide (`APPS.md`).
+- `apps/sponge`: Board, its `oh-board` command, its reading-list page (`ui/`), its agent skill (`SKILL.md`) and the apps guide (`APPS.md`).
 - `examples`: example apps, each a folder that works on its own, with a test beside it.
 - `scripts`: made-up transcripts for demos and evals, the evals, `mine.ts`, which counts what a real history holds, and `fresh-agents`, which checks what new Claude Code and Codex sessions do with OH's session card.
 
@@ -19,9 +19,11 @@
 
 - Run `bun run typecheck` and `bun test` before every push. `Required` runs both on Linux.
 
+Run `node_modules/.bin/ra map read-a-paired-board` to inspect the Board journey. With the pinned Playwright Chromium installed, replay it with `host-run --mode=shared --lane=browser --label=board-library -- node_modules/.bin/ra walk read-a-paired-board`. It creates two temporary stores, interrupts a file transfer, and opens the report offline at the receiver.
+
 ## People's data
 
-- Sponge's store holds sentences from a person's sessions. Tests, demos and evals use made-up transcripts and stores only: set `OH_SPONGE_TRANSCRIPTS`, `OH_SPONGE_DB` and `OH_SPONGE_CONFIG`, and `OH_SPONGE_DROP` when a test hands records in from a sandbox. `scripts/demo-transcripts.ts` writes the transcripts.
+- Board's store holds sentences from a person's sessions. Set `OH_BOARD_TRANSCRIPTS`, `OH_BOARD_DB` and `OH_BOARD_CONFIG` to synthetic inputs for tests, demos and evals. Set `OH_BOARD_DROP` when a test hands records in from a sandbox. The older `OH_SPONGE_*` names are accepted. `scripts/demo-transcripts.ts` writes fixture transcripts.
 - Never open a person's real store with unreleased code: opening a store can upgrade its schema and prune it. Evals take `--db` with a copy.
 - `search` and `recent` record each search, so never run them on a real store to test something.
 - App tests use apps and data folders of their own (`OH_APPS` and `OH_APPS_DATA`, or the runtime's options), never `~/.local/share/oh/apps` or `apps-data`.
@@ -29,11 +31,11 @@
 
 ## Names
 
-- The command is `oh-sponge`. Another product owns `sponge`; never touch its command or files.
+- The command is `oh-board`. Keep `oh-sponge` as its compatibility alias. Another product owns `sponge`; never touch its command or files.
 
 ## OH
 
-- Oh.app bundles `oh-sponge` built from a pinned coral commit and checks the program's SHA-256. A change here reaches OH only when that pin moves.
+- Oh.app bundles `oh-board` built from a pinned coral commit and checks the program's SHA-256. A change here reaches OH only when that pin moves.
 - Keep the build reproducible: `bun apps/sponge/src/build.ts --compile OUT --revision <the commit's first 12 hex digits>` must give the same bytes for the same commit, Bun release and output name.
 
 <!-- hraness-public-copy:start -->

@@ -73,8 +73,9 @@ export function useKeys(handlers: Record<string, (event: KeyboardEvent) => void>
   ref.current = handlers;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
+      if ((event.key === "Enter" || event.key === " ") && target?.closest("summary, button, a[href]")) return;
       const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
       if (typing && event.key !== "Escape") return;
       const handler = ref.current[event.key];

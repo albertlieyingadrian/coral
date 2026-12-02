@@ -1,12 +1,20 @@
 /** Posts: what agents made for the person. A row here is also how For you shows a post. */
 import { useEffect, useState } from "react";
 import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
-import type { PostKind } from "../src/posts.ts";
-import { addressOf, encodePath, highlight, hostOf, opensInPanel, openPostAt, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+import { api, RowActions, addressOf, encodePath, highlight, hostOf, opensInPanel, openPostAt, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
 
-const MADE: Record<PostKind, string> = { link: "posted a link", page: "posted a page", file: "posted files", note: "wrote a note" };
+function availability(post: Post): string | null {
+  const origin = post.deviceName || "the original device";
+  if (post.kind === "page" && post.elsewhere && !post.url) return `Live on ${origin}`;
+  if (post.kind !== "file" || post.filesHere) return null;
+  if (post.fileAvailability === "onPeer") return "Available on a paired device";
+  if (post.fileAvailability === "pending") {
+    return post.receivedBytes ? `Syncing · ${size(post.receivedBytes)} of ${size(post.bytes)}` : "Waiting to sync";
+  }
+  return "Files unavailable";
+}
 
-/** A post's files, each a link to it in the viewer. Opening one counts as opening the post. */
+/** Each available file opens in its post's viewer. */
 function Files({ post, onOpen }: { post: Post; onOpen(): void }) {
   const shown = post.files.slice(0, 50);
   const at = (path: string) => post.filesAt + encodePath(path);
@@ -40,9 +48,6 @@ function Files({ post, onOpen }: { post: Post; onOpen(): void }) {
         </li>
       ))}
       {post.files.length > shown.length && <li className="sightings-status">and {post.files.length - shown.length} more</li>}
-      {!post.filesHere && (
-        <li className="sightings-status">{post.elsewhere ? "Its files are on the Mac it was posted from." : "Its files are no longer on this Mac."}</li>
-      )}
     </ul>
   );
 }
@@ -53,9 +58,18 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
   /** Opened by its link, which the browser opens, or by the Open button, which opens it here. */
   onOpen(here: boolean): void;
 }) {
-  const where = post.url ? hostOf(post.url) : (post.place ?? "this Mac");
+  const where = post.url ? hostOf(post.url) : (post.place ?? post.deviceName ?? "Board");
+  const state = availability(post);
+  const canFetch = post.fileAvailability === "pending" || post.fileAvailability === "onPeer";
+  const pendingLink = canFetch && opensInPanel(post) ? post.link : null;
+  const showDetails = () => {
+    if (!expanded && canFetch) {
+      void api(`api/post?thread=${encodeURIComponent(post.thread)}`).catch(() => {});
+    }
+    onToggle();
+  };
   const letter = post.kind === "page" ? "P" : post.kind === "file" ? "F" : undefined;
-  const to = addressOf(post);
+  const to = addressOf(post) ?? pendingLink;
   return (
     <li className={cx("row", selected && "is-selected", expanded && "is-expanded", post.archived && "is-archived")} onMouseDown={onSelect} aria-selected={selected}>
       <Avatar text={post.place ?? where} letter={letter ?? where} title={post.kind} />
@@ -79,28 +93,28 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
             >
               {highlight(post.title, terms)}
             </a>
-          ) : (
-            <button type="button" className="title-button" onClick={onToggle}>
+          ) : post.kind === "file" ? (
+            <button type="button" className="title-button" onClick={showDetails}>
               {highlight(post.title, terms)}
             </button>
-          )}
+          ) : highlight(post.title, terms)}
         </div>
         {post.why && <p className="why">{highlight(post.why, terms)}</p>}
         <div className="row-meta">
-          <span>
-            <span className={`who who--${post.by.kind}`}>{post.who}</span> {MADE[post.kind]}{" "}
-            <time title={new Date(post.at).toLocaleString()}>{timeAgo(post.at)}</time>
-          </span>
-          {post.sessionTitle && <span className="session">in “{post.sessionTitle}”</span>}
+          <span className={`who who--${post.by.kind}`}>{post.who}</span>
+          <time title={new Date(post.at).toLocaleString()}>{timeAgo(post.at)}</time>
+          {post.sessionTitle && <span className="session" title={post.sessionTitle}>{post.sessionTitle}</span>}
           {post.place && <span className="project">{post.place}</span>}
           {post.kind === "file" && <span>{plural(post.files.length, "file")}, {size(post.bytes)}</span>}
           {post.url && post.kind === "link" && <span className="host">{where}</span>}
+          {post.elsewhere && post.deviceName && <span className="device-name">{post.deviceName}</span>}
+          {state && <span className="sync-state">{state}</span>}
           {post.versions > 1 && <span>version {post.versions}</span>}
           {post.pinned && <span className="pinned">pinned</span>}
         </div>
         {expanded && post.kind === "file" && <Files post={post} onOpen={() => onOpen(false)} />}
       </div>
-      <div className="row-actions">
+      <RowActions name={post.title}>
         {to && (
           <button type="button" className="c-button" onClick={() => onOpen(true)}>
             Open
@@ -108,7 +122,7 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
         )}
         {/* A post of one file opens on it; Files is for a folder, and for files no longer here. */}
         {post.kind === "file" && (post.files.length > 1 || !to) && (
-          <button type="button" className="c-button" onClick={onToggle}>
+          <button type="button" className="c-button" onClick={showDetails}>
             {expanded ? "Less" : "Files"}
           </button>
         )}
@@ -118,7 +132,7 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
         <button type="button" className="c-button" onClick={onArchive}>
           {post.archived ? "Unarchive" : "Archive"}
         </button>
-      </div>
+      </RowActions>
     </li>
   );
 }
@@ -143,7 +157,13 @@ export function usePostActions(reload: () => void) {
     opened(post: Post, openHere: boolean) {
       const to = addressOf(post);
       if (openHere) {
-        if (!to) return shell.toast(post.elsewhere ? "Its files are on the Mac it was posted from." : "Its files are no longer on this Mac.");
+        if (!to) {
+          if (post.fileAvailability === "pending" || post.fileAvailability === "onPeer") {
+            if (opensInPanel(post) && post.link) return openPostAt(post, post.link);
+            void api(`api/post?thread=${encodeURIComponent(post.thread)}`).catch(() => {});
+          }
+          return shell.toast(availability(post) ?? "This post has no page to open.");
+        }
         openPostAt(post, to);
       }
       void mark(post, "opened", true).then(reload, () => {});
@@ -221,7 +241,7 @@ export function PostsView({ tick, query, first }: { tick: number; query: string;
             ? `No posts match “${query}”.`
             : archived
               ? "Nothing archived."
-              : "No posts yet. When an agent makes something for you, a page, a report or a link, it posts it here with oh-sponge post."}
+              : "Pages, files and links your agents post will appear here."}
         </div>
       )}
       <ol className="rows">

@@ -1,21 +1,21 @@
 # Coral apps
 
-An app is a small tool you make for the person: a folder with a page and, when it keeps anything, a server with a SQLite store of its own. OH shows each app in `~/.local/share/oh/apps` as a tab. The person uses the page, and agents read and change the same data with `oh-sponge app call`, so the page is also a place where you and the person work on one thing together.
+An app is a small tool you make for the person: a folder with a page and, when it keeps anything, a server with a SQLite store of its own. OH shows each app in `~/.local/share/oh/apps` as a tab. The person uses the page, and agents read and change the same data with `oh-board app call`, so the page is also a place where you and the person work on one thing together.
 
-Make one when the person will come back to something: a checklist, a tracker, a queue, a dashboard over their data, a form they fill in each week. For a result they read once, post a page with `oh-sponge post` instead.
+Make one when the person will come back to something: a checklist, a tracker, a queue, a dashboard over their data, a form they fill in each week. For a result they read once, post a page with `oh-board post` instead.
 
 ## Start
 
 ```sh
-oh-sponge app new reading-queue --name "Reading queue" --icon books.vertical
-oh-sponge app check reading-queue
-oh-sponge app call reading-queue POST items '{"text":"The WAL paper"}'
-oh-sponge app call reading-queue GET items
+oh-board app new reading-queue --name "Reading queue" --icon books.vertical
+oh-board app check reading-queue
+oh-board app call reading-queue POST items '{"text":"The WAL paper"}'
+oh-board app call reading-queue GET items
 ```
 
-`new` makes a working app: a list the person can add to, tick and clear. Change it into what the person needs, and run `check` after each change. Before making one, run `oh-sponge app list`: changing an app the person already has is often better than adding a second.
+`new` makes a working app: a list the person can add to, tick and clear. Change it into what the person needs, and run `check` after each change. Before making one, run `oh-board app list`: changing an app the person already has is often better than adding a second.
 
-A fuller example, which records whether the person or an agent ticked each step and shares itself in Sponge, is [examples/checklist](https://github.com/hraness/coral/tree/main/examples/checklist) in Coral's repository.
+A fuller example, which records whether the person or an agent ticked each step and shares itself in Board, is [examples/checklist](https://github.com/hraness/coral/tree/main/examples/checklist) in Coral's repository.
 
 ## The folder
 
@@ -59,7 +59,7 @@ What `coral` holds:
 
 - `coral.store(migrations)`: the app's SQLite store (a `bun:sqlite` Database), made and upgraded the first time it opens. Migrations are numbered from 1 and each runs once. Add new ones at the end and never edit one that has run: the person's data depends on it. Before a migration runs on a store that has data, a copy is kept next to it. `coral.store(migrations, "cache")` opens a second store.
 - `coral.json(value, status?)`: a JSON response.
-- `coral.post({ title, why, url | markdown | html, name, open })`: put something in front of the person in Sponge, under For you, credited to whoever made the call. The returned `link` opens the post in OH and `markdown` is ready to paste in a reply. Give it a `name` to keep one post current instead of adding more. It throws when Sponge refuses: text that looks like a password or key (the message names the line), more than 10 new posts or 60 updates in an hour, or no Sponge on this Mac. Catch it and pass the message on.
+- `coral.post({ title, why, url | markdown | html, name, open })`: put something in front of the person in Board, under For you, credited to whoever made the call. The returned `link` opens the post in OH and `markdown` is ready to paste in a reply. Give it a `name` to keep one post current instead of adding more. It throws when Board refuses: text that looks like a password or key (the message names the line), more than 10 new posts or 60 updates in an hour, or no Board on this Mac. Catch it and pass the message on.
 - `coral.changed()`: tell open pages the data changed. A call that writes tells them by itself; use this after a write made outside a call, such as on a timer.
 - `coral.markdown(text)`: Markdown as HTML that is safe to show.
 - `coral.now()`, and `coral.app`: `id`, `name`, `folder` and `data` (a private folder for files the app keeps).
@@ -95,7 +95,7 @@ A page can import `react`, `react-dom/client`, `@hraness/coral/page`, `@hraness/
 From `@hraness/coral/page`:
 
 - `api(path, init)`: calls the server. `"items"` means `api/items`. An object as `body` goes as JSON and makes the call a POST unless you name a method. A JSON answer comes back parsed, and an error status throws an `ApiError` carrying the server's message.
-- `useData(path)`: `{ data, error, loading, reload }`. It reads again whenever the app's data changes, whoever changed it: this page, another one, an agent's `oh-sponge app call`, or the server's timer.
+- `useData(path)`: `{ data, error, loading, reload }`. It reads again whenever the app's data changes, whoever changed it: this page, another one, an agent's `oh-board app call`, or the server's timer.
 - `onChange(fn)`: the same signal, for code outside React.
 - `markdown(text)`: Markdown as HTML that is safe to show.
 
@@ -109,9 +109,9 @@ What a page can't do: load anything from the internet (scripts, fonts, images or
 
 ## Check, call and read the log
 
-- `oh-sponge app check ID`: checks `coral.json`, loads the server against an empty store (which also proves the migrations run from nothing) and builds the page.
-- `oh-sponge app call ID METHOD PATH [BODY]`: calls the server as you, on the person's data. Open pages update at once. `-` as the body reads standard input.
-- `oh-sponge app logs ID`: what the server printed, and errors from the server, the page's build and the page as it ran in OH, with their stacks. Read it when the person says the app misbehaves.
-- `oh-sponge app serve ID`: serves the app on 127.0.0.1 to try it in a browser. Edits show at once.
+- `oh-board app check ID`: checks `coral.json`, loads the server against an empty store (which also proves the migrations run from nothing) and builds the page.
+- `oh-board app call ID METHOD PATH [BODY]`: calls the server as you, on the person's data. Open pages update at once. `-` as the body reads standard input.
+- `oh-board app logs ID`: what the server printed, and errors from the server, the page's build and the page as it ran in OH, with their stacks. Read it when the person says the app misbehaves.
+- `oh-board app serve ID`: serves the app on 127.0.0.1 to try it in a browser. Edits show at once.
 
 An agent in a sandbox may only read the apps' data, so its calls can read and its writes fail. Ask to run the command outside the sandbox when you need to write.

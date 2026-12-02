@@ -1,5 +1,5 @@
 /**
- * Check an app without serving it, as `oh-sponge app check` does: its coral.json, that its server
+ * Check an app without serving it, as `oh-board app check` does: its coral.json, that its server
  * loads, and that its page builds. The server runs against an empty store in a temporary folder,
  * so a check changes no data and also proves the app's migrations run from nothing.
  */

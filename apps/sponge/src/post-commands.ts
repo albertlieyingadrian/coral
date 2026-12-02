@@ -12,12 +12,13 @@ import { dirname, join, resolve } from "node:path";
 import { ago, size, when } from "./format.ts";
 import { LIMITS, PostError, STDIN_TYPES, addressKind, asFile, checkPost, credentialIn, gatherFiles, linkedThread, noteTitle, placeOf, postLink, postLinkText, postRef, threadOf, type GatheredFile, type Place, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
 import { isPanelAction, type Applied, type SpongeRecord } from "./records.ts";
+import { fileStatus, preferFile } from "./board-files.ts";
 import { FOR_PERSON } from "./foryou.ts";
 import { authorName, READING_LIST, type LinksStore } from "./store.ts";
 import type { Principal } from "./types.ts";
 import type { Owner } from "./url.ts";
 
-export const HANDED_IN = "This session may not write Sponge's store, so Sponge applies it the next time it runs outside this sandbox.";
+export const HANDED_IN = "This session may not write Board's store, so Board applies it the next time it runs outside this sandbox.";
 
 /** What a post command needs from the command line around it. */
 export interface PostContext {
@@ -93,7 +94,7 @@ function recordUse(ctx: PostContext, use: { what: "brief" | "show" | "copy"; sco
 
 export async function post(ctx: PostContext, targets: string[]): Promise<number> {
   if (!targets.length)
-    throw new PostError('post needs a file, a folder, an address or - for standard input:\n  oh-sponge post report.html --title "Coverage by package" --why "3 packages fell under 80%"');
+    throw new PostError('post needs a file, a folder, an address or - for standard input:\n  oh-board post report.html --title "Coverage by package" --why "3 packages fell under 80%"');
   const place = placeOf(ctx.cwd);
   const name = ctx.option("as")?.trim().toLowerCase();
   let kind: PostKind;
@@ -145,8 +146,8 @@ export async function post(ctx: PostContext, targets: string[]): Promise<number>
     ctx.print(JSON.stringify({ posted: view.title, handedIn: false, id: e.id, ref: postRef(view), thread: view.thread, ...links, version: view.versions, kind, url, folder, files: checked.files ?? [] }));
   } else {
     const version = view.versions > 1 ? ` as version ${view.versions} of ${view.name}` : "";
-    ctx.print(`Posted “${view.title}”${version} (${what}). The person sees it in Sponge, under For you.`);
-    if (folder) ctx.print(`Sponge's copy: ${folder}`);
+    ctx.print(`Posted “${view.title}”${version} (${what}). The person sees it in Board, under For you.`);
+    if (folder) ctx.print(`Board's copy: ${folder}`);
     if (!name && kind !== "link") ctx.print(`To update it later instead of adding another post, give it a name: --as NAME.`);
     ctx.print(postLinkText(links, !!process.stdout.isTTY));
   }
@@ -163,7 +164,7 @@ export async function post(ctx: PostContext, targets: string[]): Promise<number>
 
 export function note(ctx: PostContext, words: string[]): number {
   const text = words.join(" ").trim();
-  if (!text) throw new PostError('note needs the fact to leave: oh-sponge note "The release job reads the site from main when it publishes."');
+  if (!text) throw new PostError('note needs the fact to leave: oh-board note "The release job reads the site from main when it publishes."');
   const global = ctx.flag("global");
   const place: Place = global ? { scope: "", name: "this Mac" } : placeOf(ctx.cwd);
   const title = noteTitle(text);
@@ -176,7 +177,7 @@ export function note(ctx: PostContext, words: string[]): number {
   const where = global ? "every repository on this Mac" : place.name;
   if (ctx.flag("json")) ctx.print(JSON.stringify({ noted: true, handedIn: !applied, id: e.id, for: where }));
   else if (!applied) ctx.print(`Handed in: a note for ${where}.\n${HANDED_IN}`);
-  else ctx.print(`Noted for ${where}. Sessions see it in \`oh-sponge brief\`, and the person sees it in Sponge's Notes.`);
+  else ctx.print(`Noted for ${where}. Sessions see it in \`oh-board brief\`, and the person sees it in Board's Notes.`);
   return 0;
 }
 
@@ -293,10 +294,10 @@ export function formatBrief(b: Brief, now: Date): string {
   const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const total = b.notes.length + b.globalNotes.length + b.links.length + b.posts.length;
   if (!total) {
-    out.push(`Sponge has nothing for ${b.place.name} yet: no notes, no links the person sent while working here, no posts in the last ${BRIEF.postDays} days.`);
+    out.push(`Board has nothing for ${b.place.name} yet: no notes, no links the person sent while working here, no posts in the last ${BRIEF.postDays} days.`);
   } else {
     out.push(
-      `Sponge brief for ${b.place.name}: ${[
+      `Board brief for ${b.place.name}: ${[
         b.notes.length + b.more.notes && count(b.notes.length + b.more.notes, "note"),
         b.globalNotes.length + b.more.globalNotes && count(b.globalNotes.length + b.more.globalNotes, "note") + " for the whole Mac",
         b.links.length + b.more.links && count(b.links.length + b.more.links, "link") + " the person sent",
@@ -307,23 +308,23 @@ export function formatBrief(b: Brief, now: Date): string {
     const noteLine = (n: PostView) => `- ${ago(n.at, t)}, ${origin(n)}${n.pinned ? " (pinned)" : ""}: ${quote(n.body ?? n.title, 220)}`;
     if (b.notes.length) {
       out.push("", "Notes for this repository:", ...b.notes.map(noteLine));
-      if (b.more.notes) out.push(`  … ${b.more.notes} more: oh-sponge posts --notes --repo`);
+      if (b.more.notes) out.push(`  … ${b.more.notes} more: oh-board posts --notes --repo`);
     }
     if (b.globalNotes.length) {
       out.push("", "Notes for the whole Mac:", ...b.globalNotes.map(noteLine));
-      if (b.more.globalNotes) out.push(`  … ${b.more.globalNotes} more: oh-sponge posts --notes`);
+      if (b.more.globalNotes) out.push(`  … ${b.more.globalNotes} more: oh-board posts --notes`);
     }
     if (b.links.length) {
       out.push("", `Links the person sent while working here (${BRIEF.linkDays} days):`, ...b.links.map((l) => `- ${ago(l.at, t)}: ${quote(l.title, 80)} ${l.url}`));
-      if (b.more.links) out.push(`  … ${b.more.links} more: oh-sponge recent --by human`);
+      if (b.more.links) out.push(`  … ${b.more.links} more: oh-board recent --by human`);
     }
     if (b.posts.length) {
-      out.push("", `Posted here in the last ${BRIEF.postDays} days:`, ...b.posts.map((p) => `- ${ago(p.at, t)}, ${p.kind}: ${quote(p.title, 80)} by ${origin(p)} → oh-sponge show ${postRef(p)}`));
-      if (b.more.posts) out.push(`  … ${b.more.posts} more: oh-sponge posts --repo`);
+      out.push("", `Posted here in the last ${BRIEF.postDays} days:`, ...b.posts.map((p) => `- ${ago(p.at, t)}, ${p.kind}: ${quote(p.title, 80)} by ${origin(p)} → oh-board show ${postRef(p)}`));
+      if (b.more.posts) out.push(`  … ${b.more.posts} more: oh-board posts --repo`);
     }
     out.push("");
   }
-  out.push("Leave a fact for the next session: oh-sponge note \"…\". Show the person a result: oh-sponge post FILE --title … --why …. How: oh-sponge guide");
+  out.push("Leave a fact for the next session: oh-board note \"…\". Show the person a result: oh-board post FILE --title … --why …. How: oh-board guide");
   return out.join("\n");
 }
 
@@ -337,7 +338,7 @@ export function brief(ctx: PostContext): number {
   if (!ctx.store) {
     // A brief is a convenience: with no store to read, it says so in one line and lets the work go on.
     if (ctx.flag("json")) ctx.print(JSON.stringify({ unavailable: ctx.unreadable ?? "no store" }));
-    else ctx.print(`Sponge has no notes for this session: ${ctx.unreadable ?? "there is no store yet."}`);
+    else ctx.print(`Board has no notes for this session: ${ctx.unreadable ?? "there is no store yet."}`);
     return 0;
   }
   const now = ctx.now();
@@ -375,7 +376,7 @@ export function list(ctx: PostContext, words: string[], since?: string): number 
         if (p.kind === "note" && p.body && p.body.trim() !== p.title) lines.push(`   ${quote(p.body, 300)}`);
         else if (p.why) lines.push(`   why: ${p.why}`);
         if (p.url) lines.push(`   ${p.url}`);
-        lines.push(`   oh-sponge show ${postRef(p)}`);
+        lines.push(`   oh-board show ${postRef(p)}`);
         return lines.join("\n");
       })
       .join("\n\n"),
@@ -389,7 +390,7 @@ function find(ctx: PostContext, ref: string | undefined): { view: PostView; vers
   const place = placeOf(ctx.cwd);
   const found = ref ? store.posts.resolve(ref, place.scope) : null;
   const view = found && store.posts.view(found.thread);
-  if (!found || !view) throw new PostError(`No post ${ref ?? ""} here. Give its name, id or Sponge link.`);
+  if (!found || !view) throw new PostError(`No post ${ref ?? ""} here. Give its name, id or Board link.`);
   return { view, version: found.version, place };
 }
 
@@ -408,11 +409,17 @@ export function show(ctx: PostContext, ref: string | undefined): number {
   const { view, version } = find(ctx, ref);
   const versions = store.posts.versions(view.thread);
   const shown = versions.find((v) => v.id === (version ?? view.id)) ?? versions[0]!;
+  if (shown.kind === "file" && !shown.files_here) preferFile(store, shown.id);
+  const availability = shown.kind === "file" ? fileStatus(store, shown.id, !!shown.files_here) : undefined;
+  const address = shown.kind === "page" && shown.device !== store.device.id ? null : shown.url;
   const files = shown.files ? (JSON.parse(shown.files) as { path: string; bytes: number }[]) : [];
   const keptUntil = keptUntilOf(store, view, shown.id, versions);
   const links = view.kind === "note" ? null : postLink(view.thread, view.title);
   if (ctx.flag("json")) {
-    ctx.print(JSON.stringify({ ...view, ref: postRef(view), ...links, shown: { ...shown, by_json: undefined, by: JSON.parse(shown.by_json), files }, folder: shown.folderPath, keptUntil, versions: versions.map((v) => ({ id: v.id, at: v.at, filesHere: !!v.files_here })) }, null, 2));
+    ctx.print(JSON.stringify({
+      ...view, ref: postRef(view), ...links, shown: { ...shown, url: address, by_json: undefined, by: JSON.parse(shown.by_json), files, ...availability },
+      folder: shown.folderPath, keptUntil, versions: versions.map((v) => ({ id: v.id, at: v.at, filesHere: !!v.files_here })),
+    }, null, 2));
   } else {
     const t = ctx.now().getTime();
     const by = JSON.parse(shown.by_json) as Principal;
@@ -422,19 +429,23 @@ export function show(ctx: PostContext, ref: string | undefined): number {
     if (view.name) ctx.print(`Named ${view.name}: ${shown.id === view.id ? "the newest" : "an earlier"} of ${versions.length} version${versions.length === 1 ? "" : "s"}, first posted ${ago(view.firstAt, t)}.`);
     const state = [view.openedAt && `Opened ${ago(view.openedAt, t)}`, view.pinned && "Pinned", view.archived && "Archived"].filter(Boolean);
     if (state.length) ctx.print(`${state.join(". ")}.`);
-    if (shown.url) ctx.print(shown.url);
+    if (address) ctx.print(address);
+    else if (shown.kind === "page") ctx.print("This live page runs on its original device.");
     if (links) ctx.print(postLinkText(links, !!process.stdout.isTTY));
     if (shown.body) ctx.print(`\n${shown.body}`);
     if (files.length) {
       if (shown.folderPath) {
         ctx.print(`\nFiles${keptUntil ? ` (kept until ${keptUntil.slice(0, 10)}${shown.id === view.id ? " unless opened again" : ""})` : ""}:`);
         for (const f of files) ctx.print(`  ${join(shown.folderPath, f.path)}  (${size(f.bytes)})`);
-        ctx.print(`Copy them to start from: oh-sponge copy ${postRef(view)}${shown.id === view.id ? "" : `@${shown.id.slice(0, 8)}`} FOLDER`);
-      } else ctx.print(`\nIts ${files.length} file${files.length === 1 ? " is" : "s are"} gone from this Mac: ${files.map((f) => f.path).join(", ")}`);
+        ctx.print(`Copy them to start from: oh-board copy ${postRef(view)}${shown.id === view.id ? "" : `@${shown.id.slice(0, 8)}`} FOLDER`);
+      } else {
+        const state = availability?.fileAvailability === "pending" ? "Waiting for the paired device" : "Files unavailable on this device";
+        ctx.print(`\n${state}: ${files.map((f) => f.path).join(", ")}`);
+      }
     }
     const others = versions.filter((v) => v.id !== shown.id);
     if (others.length) {
-      ctx.print("\nOther versions (oh-sponge show ID):");
+      ctx.print("\nOther versions (oh-board show ID):");
       for (const v of others.slice(0, 10)) ctx.print(`  ${v.id.slice(0, 8)}  ${ago(v.at, t)}${v.id === view.id ? " (newest)" : ""}${v.files ? (v.files_here ? "" : ", files gone") : ""}`);
     }
   }
@@ -458,15 +469,19 @@ function keptUntilOf(store: LinksStore, view: PostView, id: string, versions: { 
 }
 
 export function copy(ctx: PostContext, ref: string | undefined, dest: string | undefined): number {
-  if (!ref || !dest) throw new PostError("copy needs a post and a folder: oh-sponge copy coverage ./from-coverage");
+  if (!ref || !dest) throw new PostError("copy needs a post and a folder: oh-board copy coverage ./from-coverage");
   const store = reading(ctx);
   const [name, at] = ref.split("@");
   const { view } = find(ctx, name);
   const versions = store.posts.versions(view.thread);
   const v = at ? versions.find((x) => x.id.startsWith(at.toLowerCase())) : versions.find((x) => x.id === view.id);
-  if (!v) throw new PostError(`${ref}: no such version. \`oh-sponge show ${postRef(view)}\` lists them.`);
+  if (!v) throw new PostError(`${ref}: no such version. \`oh-board show ${postRef(view)}\` lists them.`);
   if (!v.files) throw new PostError(`“${view.title}” is a ${v.kind}; it has no files to copy.`);
-  if (!v.folderPath) throw new PostError(`The files of “${view.title}” are gone from this Mac.`);
+  if (!v.folderPath) {
+    preferFile(store, v.id);
+    const pending = fileStatus(store, v.id, false).fileAvailability === "pending";
+    throw new PostError(pending ? `Board is waiting for “${view.title}” from its paired device. Copy it again when the files arrive.` : `The files of “${view.title}” are unavailable on this device.`);
+  }
   const files = JSON.parse(v.files) as { path: string }[];
   const target = resolve(ctx.cwd, dest);
   // Into a new or empty folder only, so every folder on the way to a file is one this copy made,
@@ -475,7 +490,7 @@ export function copy(ctx: PostContext, ref: string | undefined, dest: string | u
   if (existsSync(target) || lstatSync(target, { throwIfNoEntry: false })) {
     if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw new PostError(`${target} is not a folder. Copy into a new or empty folder.`);
     const there = readdirSync(target).filter((n) => !n.startsWith("."));
-    if (there.length) throw new PostError(`${target} already has ${there.slice(0, 5).join(", ")}${there.length > 5 ? "…" : ""}. Copy into a new or empty folder. Sponge never overwrites.`);
+    if (there.length) throw new PostError(`${target} already has ${there.slice(0, 5).join(", ")}${there.length > 5 ? "…" : ""}. Copy into a new or empty folder. Board never overwrites.`);
   }
   for (const f of files) {
     mkdirSync(dirname(join(target, f.path)), { recursive: true });
@@ -491,7 +506,7 @@ export function copy(ctx: PostContext, ref: string | undefined, dest: string | u
 
 function tabTarget(ctx: PostContext, action: string, ref: string | undefined): PostView {
   const { view } = find(ctx, ref);
-  if (view.kind === "note") throw new PostError(`“${view.title}” is a note: sessions read it in their brief, and the person in Sponge's Notes.`);
+  if (view.kind === "note") throw new PostError(`“${view.title}” is a note: sessions read it in their brief, and the person in Board's Notes.`);
   if (action === "open" && view.kind === "file" && !view.filesHere) throw new PostError(`The files of “${view.title}” are no longer on this Mac. Post them again to show them.`);
   return view;
 }
@@ -503,7 +518,7 @@ export function panel(ctx: PostContext, args: string[]): number {
   if (!isPanelAction(action)) throw new PostError("Choose a panel action: show, hide, focus [POST], open POST or close POST.");
   if (args.length > 2 || ((action === "show" || action === "hide") && ref !== undefined))
     throw new PostError(`panel ${action} takes ${action === "show" || action === "hide" ? "no post" : "at most one post"}.`);
-  if ((action === "open" || action === "close") && !ref) throw new PostError(`panel ${action} needs a post's name, id or Sponge link.`);
+  if ((action === "open" || action === "close") && !ref) throw new PostError(`panel ${action} needs a post's name, id or Board link.`);
   // The post may still be in the sandbox drop. Its full link already names its exact thread;
   // the writer applies posts before panel requests and checks the target then.
   const linked = ref && !ctx.writable ? linkedThread(ref) : null;
@@ -513,7 +528,7 @@ export function panel(ctx: PostContext, args: string[]): number {
   const applied = ctx.commit({ ...ctx.envelope(), kind: "panel", action, ohSession, thread });
   if (ctx.flag("json")) ctx.print(JSON.stringify({ action, ohSession, thread, handedIn: !applied }));
   else {
-    const subject = target ? `“${target.title}”` : ref ?? (action === "focus" ? "the Sponge library" : "this session’s Sponge drawer");
+    const subject = target ? `“${target.title}”` : ref ?? (action === "focus" ? "the Board library" : "this session’s Board drawer");
     ctx.print(applied ? `Asked OH to ${action} ${subject}.` : `Handed in: ${action} ${subject}.\n${HANDED_IN}`);
   }
   return 0;
@@ -528,10 +543,10 @@ export function tab(ctx: PostContext, what: "open" | "close", ref: string | unde
   else if (!applied) ctx.print(`Handed in: ${what} “${view.title}”.\n${HANDED_IN}`);
   else if (what === "open" && ctx.env.OH_SESSION_ID) {
     const follow = hasExternalAddress(view) ? " The person can follow the external address from that tab." : "";
-    ctx.print(`Asked OH to show “${view.title}” in this session’s Sponge drawer.${follow}`);
-  } else if (what === "open") ctx.print(`The person can open “${view.title}” from the Sponge library.`);
-  else ctx.print(`Asked OH to close “${view.title}”. It stays in Sponge.`);
-  if (!ctx.env.OH_SESSION_ID && what === "open") ctx.warn("This session does not run in OH, so nothing opens on its own. The person finds it in Sponge.");
+    ctx.print(`Asked OH to show “${view.title}” in this session’s Board drawer.${follow}`);
+  } else if (what === "open") ctx.print(`The person can open “${view.title}” from the Board library.`);
+  else ctx.print(`Asked OH to close “${view.title}”. It stays in Board.`);
+  if (!ctx.env.OH_SESSION_ID && what === "open") ctx.warn("This session does not run in OH, so nothing opens on its own. The person finds it in Board.");
   return 0;
 }
 
@@ -566,8 +581,8 @@ export function markPost(ctx: PostContext, command: "archive" | "unarchive" | "r
   const applied = ctx.commit({ ...ctx.envelope(), kind: "post-mark", thread: view.thread, field, value });
   const done = {
     archive: view.pinned
-      ? `Archived “${view.title}”. It is pinned, so it stays in Sponge until it is unpinned.`
-      : `Archived “${view.title}”. It leaves Sponge in ${ctx.store!.retention.archivedDays} days unless it is put back (unarchive) or a new version is posted.`,
+      ? `Archived “${view.title}”. It is pinned, so it stays in Board until it is unpinned.`
+      : `Archived “${view.title}”. It leaves Board in ${ctx.store!.retention.archivedDays} days unless it is put back (unarchive) or a new version is posted.`,
     unarchive: `Back on the list: “${view.title}”.`,
     rename: `Renamed “${view.title}” to “${value}”.`,
     pin: `Pinned “${view.title}”: it stays${view.kind === "note" ? "" : ", files and all,"} until it is unpinned.`,

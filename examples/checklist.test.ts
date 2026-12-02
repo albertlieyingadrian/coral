@@ -12,7 +12,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const person: Caller = { kind: "human", via: "page" };
 const claude: Caller = { kind: "agent", via: "command", app: "claude-code", session: "33333333-3333-4333-8333-333333333333" };
 
-// Sponge, as far as the app can tell: it records what was posted, and by whom.
+// Board, as far as the app can tell: it records what was posted, and by whom.
 const posts: { input: unknown; context: HostContext }[] = [];
 const host = {
   post(input: unknown, context: HostContext) {
@@ -71,7 +71,7 @@ describe("the checklist example", () => {
     expect((await call(data, person, "GET", "nothing")).status).toBe(404);
   });
 
-  test("shares the checklist in Sponge, credited to whoever asked", async () => {
+  test("shares the checklist in Board, credited to whoever asked", async () => {
     const data = freshData();
     expect(await call(data, claude, "POST", "share")).toEqual({ status: 400, body: { error: "There is nothing to share yet." } });
     await call(data, claude, "POST", "steps", { steps: ["Write the migration", "Run it on a copy"] });
@@ -90,7 +90,7 @@ describe("the checklist example", () => {
     expect(posts.at(-1)!.context.caller).toMatchObject({ kind: "human" });
   });
 
-  test("passes on Sponge's refusal", async () => {
+  test("passes on Board's refusal", async () => {
     const data = freshData();
     await call(data, person, "POST", "steps", { text: "Rotate the key" });
     const refusing = { post: () => Promise.reject(new Error("Too many posts in an hour.")) };

@@ -135,10 +135,10 @@ describe("the report", () => {
     expect(text).toContain("day 1 of the 14-day trial");
     expect(text).toContain("Agents searched 4 times in 2 sessions and said how 3 of those went.");
     expect(text).toContain("- 1 found what they needed, 1 as the first result.");
-    expect(text).toContain("- 2 didn't: 1 wasn't in Sponge yet, 1 was in Sponge but not shown first.");
+    expect(text).toContain("- 2 didn't: 1 wasn't in Board yet, 1 was in Board but not shown first.");
     expect(text).toContain("You opened a result after 1 search in the panel, opened 1 link from the lists without searching.");
     expect(text).toContain("Finds: 2 (the trial needs 5).");
-    expect(text).toContain("“bun sqlite guide” → https://www.sqlite.org/wal.html (in Sponge");
+    expect(text).toContain("“bun sqlite guide” → https://www.sqlite.org/wal.html (in Board");
     expect(text).toContain("“wanted the WAL page”");
     store.close();
   });
@@ -151,7 +151,7 @@ describe("the report", () => {
     const r = report(store, { since: SINCE });
     expect(r.agents).toMatchObject({ helped: 1, helpedFirst: 0, missed: 0 });
     expect(r.trial).toBeNull();
-    expect(formatReport(r)).toStartWith("Sponge since Nov 20.");
+    expect(formatReport(r)).toStartWith("Board since Nov 20.");
     store.close();
   });
 });
@@ -217,7 +217,7 @@ describe("the command", () => {
 
     const found = run(true, "search", "checkpoints", "--no-index");
     expect(found.code).toBe(0);
-    const id = /Search (s\w{6})\. Once you know, say how it went: `oh-sponge feedback \1 N`/.exec(found.out)?.[1];
+    const id = /Search (s\w{6})\. Once you know, say how it went: `oh-board feedback \1 N`/.exec(found.out)?.[1];
     expect(id).toMatch(SEARCH_ID);
     expect(run(true, "feedback", id!, "1").out).toBe("Recorded: result 1 was what you needed.\n");
     expect(run(true, "feedback", id!, "1").out).toBe("Already recorded: result 1 was what you needed.\n");
@@ -232,7 +232,7 @@ describe("the command", () => {
     expect(missing.out).toContain("No links match “vacuum”");
     const missId = /Search (s\w{6})\. If you find it elsewhere/.exec(missing.out)?.[1];
     expect(run(true, "feedback", missId!, "none", "--found", "https://www.postgresql.org/docs/current/sql-vacuum.html").out).toBe(
-      "Recorded: none of the results was what you needed; it was https://www.postgresql.org/docs/current/sql-vacuum.html. Sponge hadn't seen it before your search.\n",
+      "Recorded: none of the results was what you needed; it was https://www.postgresql.org/docs/current/sql-vacuum.html. Board hadn't seen it before your search.\n",
     );
 
     const json = JSON.parse(run(true, "search", "fts5", "--no-index", "--json").out);
@@ -249,7 +249,7 @@ describe("the command", () => {
     const text = run(false, "report").out;
     expect(text).toContain("Finds: 1 (the trial needs 5).");
     expect(text).toContain("“the reading list is handy”");
-    expect(text).toContain("“vacuum” → https://www.postgresql.org/docs/current/sql-vacuum.html (not in Sponge yet)");
+    expect(text).toContain("“vacuum” → https://www.postgresql.org/docs/current/sql-vacuum.html (not in Board yet)");
   });
 });
 

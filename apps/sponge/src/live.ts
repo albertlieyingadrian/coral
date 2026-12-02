@@ -1,5 +1,5 @@
 /**
- * Keeps the store current while Sponge serves, without polling.
+ * Keeps the store current while Board serves, without polling.
  *
  * It watches three things:
  *

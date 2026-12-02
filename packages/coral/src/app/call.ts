@@ -1,5 +1,5 @@
 /**
- * Call an app's server from a command, as `oh-sponge app call` does: the app runs in this program
+ * Call an app's server from a command, as `oh-board app call` does: the app runs in this program
  * for the one call, with its own store, whether or not OH has it open. Its open pages hear about
  * any write when this program lets go of the store.
  */

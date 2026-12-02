@@ -1,12 +1,12 @@
 /**
- * Builds the reading-list page into `dist/`, and compiles `oh-sponge` into one program that
+ * Builds the reading-list page into `dist/`, and compiles `oh-board` into one program that
  * carries the page inside it.
  *
  *   bun src/build.ts                    the page, into dist/
- *   bun src/build.ts --compile OUT      the page, then OUT: a single oh-sponge for this Mac
+ *   bun src/build.ts --compile OUT      the page, then OUT: a single oh-board for this Mac
  *                                       [--target bun-darwin-arm64] [--revision abc1234]
  *
- * A compiled oh-sponge needs nothing else installed: no Bun, no node_modules, no source. It also
+ * A compiled oh-board needs nothing else installed: no Bun, no node_modules, no source. It also
  * carries what Coral apps need: the modules their pages import (React, the UI kit, the page
  * helpers) and the worker that runs their servers.
  */
@@ -41,7 +41,7 @@ export async function buildUi(out = join(ROOT, "dist")): Promise<string> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>Sponge</title>
+<title>Board</title>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -64,7 +64,7 @@ export function revision(): string {
 }
 
 /**
- * Compile oh-sponge. The built page goes into a generated entry point (dist/bin.ts) as base64, and
+ * Compile oh-board. The built page goes into a generated entry point (dist/bin.ts) as base64, and
  * the app pages' modules as text, so the program serves both from memory; nothing in src/ imports
  * a generated file.
  */
@@ -99,6 +99,6 @@ if (import.meta.main) {
   const { values } = parseArgs({ options: { compile: { type: "string" }, target: { type: "string" }, revision: { type: "string" } } });
   if (values.compile) {
     const r = await compile(values.compile, { target: values.target, revision: values.revision });
-    console.log(`${r.outfile}: oh-sponge at ${r.revision}, ${(r.bytes / 1e6).toFixed(1)} MB`);
+    console.log(`${r.outfile}: oh-board at ${r.revision}, ${(r.bytes / 1e6).toFixed(1)} MB`);
   } else console.log(await buildUi());
 }

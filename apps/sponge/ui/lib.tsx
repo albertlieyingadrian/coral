@@ -10,11 +10,14 @@ export type Post = PostView & {
   new?: boolean;
   /** The stable OH link to this post, including when its viewer address changes. */
   link: string | null;
-  /** Where a file post opens, from Sponge's file viewer; null when its files are not here. */
+  /** Where a file post opens, from Board's file viewer; null when its files are not here. */
   view: string | null;
   /** Where its files are, for a link to each one. */
   filesAt: string | null;
-  /** Posted on another Mac, so its files are there. */
+  deviceName?: string | null;
+  receivedBytes?: number;
+  fileAvailability?: "local" | "pending" | "onPeer" | "unavailable";
+  /** Posted on another device. */
   elsewhere: boolean;
 };
 
@@ -216,6 +219,26 @@ export function openPostAt(post: Post, to: string) {
   const host = opensInPanel(post) ? panelHost() : undefined;
   if (host) host.postMessage({ open: { thread: post.thread, kind: post.kind, title: post.title, url: to } });
   else openLink(to);
+}
+
+/** Secondary row actions leave the title and origin visible at every drawer width. */
+export function RowActions({ name, children }: { name: string; children: ReactNode }) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const close = () => { if (disclosure.current) disclosure.current.open = false; };
+  return (
+    <details className="row-actions" ref={disclosure}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && disclosure.current?.open) {
+          event.stopPropagation();
+          close();
+          disclosure.current.querySelector("summary")?.focus();
+        }
+      }}>
+      <summary aria-label={`Actions for ${name}`} title={`Actions for ${name}`}>•••</summary>
+      <div className="action-list" onClick={close}>{children}</div>
+    </details>
+  );
 }
 
 export function size(bytes: number): string {

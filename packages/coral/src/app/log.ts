@@ -1,6 +1,6 @@
 /**
  * An app's log: what its server printed and the problems it hit, from every program that ran it.
- * It is kept in the app's data folder, so `oh-sponge app logs` shows an agent what happened while
+ * It is kept in the app's data folder, so `oh-board app logs` shows an agent what happened while
  * the person used the app, and it survives edits to the app's code.
  *
  * Two files of up to 256 KB each, so a chatty app keeps its last few thousand lines and no more.

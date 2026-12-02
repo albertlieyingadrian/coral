@@ -52,7 +52,7 @@ describe.if(!!process.env.SPONGE_TIMING)("timed on a large store", () => {
         times.push(performance.now() - t);
       }
       console.log(`brief, in the program: first ${times[0]!.toFixed(1)} ms, median ${median(times).toFixed(1)} ms`);
-      expect(text).toStartWith("Sponge brief for acme/widgets: 60 notes, 200 notes for the whole Mac,");
+      expect(text).toStartWith("Board brief for acme/widgets: 60 notes, 200 notes for the whole Mac,");
       expect(text.split("\n").length).toBeLessThanOrEqual(40);
       expect(median(times)).toBeLessThan(100);
     } finally {
@@ -104,7 +104,7 @@ describe.if(!!process.env.SPONGE_TIMING)("timed on a large store", () => {
       const r = Bun.spawnSync({ cmd: [process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "brief"], env, cwd, stdout: "pipe", stderr: "pipe" });
       times.push(performance.now() - t);
       expect(r.exitCode).toBe(0);
-      expect(r.stdout.toString()).toStartWith("Sponge brief for acme/widgets:");
+      expect(r.stdout.toString()).toStartWith("Board brief for acme/widgets:");
     }
     // Starting the program dominates; this only catches a brief that starts doing much more.
     console.log(`brief, the whole command: median ${median(times).toFixed(0)} ms`);

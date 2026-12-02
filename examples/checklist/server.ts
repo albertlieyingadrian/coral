@@ -3,9 +3,9 @@
  *
  * An agent works with it through the same API the page uses:
  *
- *   oh-sponge app call checklist POST steps '{"steps":["Write the migration","Run it on a copy"]}'
- *   oh-sponge app call checklist PATCH steps/1 '{"done":true}'
- *   oh-sponge app call checklist POST share
+ *   oh-board app call checklist POST steps '{"steps":["Write the migration","Run it on a copy"]}'
+ *   oh-board app call checklist PATCH steps/1 '{"done":true}'
+ *   oh-board app call checklist POST share
  */
 import type { Call, Coral, Migration } from "@hraness/coral/app";
 
@@ -87,7 +87,7 @@ export default (coral: Coral) => {
         return coral.json({ ok: true });
       }
 
-      // Put the checklist in front of the person, in Sponge. The post is named after the app, so
+      // Put the checklist in front of the person, in Board. The post is named after the app, so
       // sharing again updates it rather than adding another.
       if (path === "/api/share" && request.method === "POST") {
         const all = steps();
@@ -103,8 +103,8 @@ export default (coral: Coral) => {
           });
           return coral.json(posted);
         } catch (error) {
-          // Sponge can refuse: a step that looks like a password, too many posts in an hour, or
-          // no Sponge on this Mac. Its message says which.
+          // Board can refuse: a step that looks like a password, too many posts in an hour, or
+          // no Board on this Mac. Its message says which.
           return coral.json({ error: (error as Error).message }, 422);
         }
       }

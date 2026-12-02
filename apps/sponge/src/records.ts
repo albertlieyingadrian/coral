@@ -1,5 +1,5 @@
 /**
- * Records: what the `oh-sponge` command changes in the store.
+ * Records: what the `oh-board` command changes in the store.
  *
  * Every change the command makes is one record, and one function applies it. A session that may
  * write the store applies its record at once. A session that may not (an agent's sandbox) leaves
@@ -9,7 +9,7 @@
  * A record carries its own id and the time it was made. Applying one twice changes nothing, and a
  * mark takes its place by when it was made, so what the person did afterwards still wins.
  *
- * Two builds of Sponge can be installed at once. A build leaves a record it does not know (a
+ * Two builds of Board can be installed at once. A build leaves a record it does not know (a
  * newer format, or a kind added later) for a newer build to take in, and never removes it.
  */
 import { randomBytes } from "node:crypto";
@@ -39,7 +39,7 @@ interface Envelope {
   project?: string;
 }
 
-/** `oh-sponge add`. */
+/** `oh-board add`. */
 export interface SaveRecord extends Envelope {
   kind: "save";
   /** The address with any credential already replaced: a record never holds one. */
@@ -50,7 +50,7 @@ export interface SaveRecord extends Envelope {
   title?: string;
 }
 
-/** `oh-sponge archive`, `unarchive` and `rename`. */
+/** `oh-board archive`, `unarchive` and `rename`. */
 export interface MarkRecord extends Envelope {
   kind: "mark";
   key: string;
@@ -69,7 +69,7 @@ export interface SearchedRecord extends Envelope {
   results: string[];
 }
 
-/** `oh-sponge feedback`. */
+/** `oh-board feedback`. */
 export interface FeedbackRecord extends Envelope {
   kind: "feedback";
   search?: string;
@@ -80,13 +80,13 @@ export interface FeedbackRecord extends Envelope {
   note?: string;
 }
 
-/** `oh-sponge post` and `note`. The post's own fields sit apart from the record's. */
+/** `oh-board post` and `note`. The post's own fields sit apart from the record's. */
 export interface PostRecord extends Envelope {
   kind: "post";
   post: Omit<PostInput, "id" | "at" | "by" | "session">;
 }
 
-/** `oh-sponge archive`, `unarchive`, `rename`, `pin` and `unpin` on a post, and opening one. */
+/** `oh-board archive`, `unarchive`, `rename`, `pin` and `unpin` on a post, and opening one. */
 export interface PostMarkRecord extends Envelope {
   kind: "post-mark";
   thread: string;
@@ -106,8 +106,8 @@ export interface UseRecord extends Envelope {
 }
 
 /**
- * `oh-sponge open` and `close`: a session asks OH to show a post, or to close its tab. OH reads the
- * ask from `oh-sponge serve --json` (events.ts) and decides whether to act on it.
+ * `oh-board open` and `close`: a session asks OH to show a post, or to close its tab. OH reads the
+ * ask from `oh-board serve --json` (events.ts) and decides whether to act on it.
  */
 export interface TabRecord extends Envelope {
   kind: "open" | "close";
@@ -140,7 +140,8 @@ export function newEnvelope(by: Principal, session: string | undefined, project:
 
 /** The drop folders for a store, or the one `OH_SPONGE_DROP` names (tests and demos). */
 export function spongeDropFolders(storePath: string, env: Record<string, string | undefined> = process.env): string[] {
-  if (env.OH_SPONGE_DROP) return [resolve(env.OH_SPONGE_DROP)];
+  const override = env.OH_BOARD_DROP ?? env.OH_SPONGE_DROP;
+  if (override) return [resolve(override)];
   return dropFolders("oh-sponge", dropKey(resolve(storePath)));
 }
 
@@ -149,7 +150,7 @@ export function spongeDropFolders(storePath: string, env: Record<string, string 
 /** A record made by a newer build: not for this one to take in or remove. */
 export class NewerRecordError extends Error {
   constructor() {
-    super("The record was made by a newer version of Sponge.");
+    super("The record was made by a newer version of Board.");
   }
 }
 
