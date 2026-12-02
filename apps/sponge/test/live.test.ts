@@ -393,6 +393,27 @@ describe("what changed", () => {
     expect(asked).toEqual([{ what: "open", thread: a.thread, post: a.id, kind: "link", title: "Open me", url: "https://example.org/a", ohSession: "oh-1", session: "session-a", at: NOW.toISOString() }]);
   });
 
+  test("a reader that starts now still has the asks of the last two minutes, oldest first, and sends them once", () => {
+    const store = new LinksStore(join(scratch(), "store", "sponge.sqlite"), OWNER, { now: () => NOW });
+    post(store, { open: true, at: new Date(NOW.getTime() - 3 * 60_000).toISOString(), title: "Too old" });
+    const first = post(store, { open: true, ohSession: "oh-1", at: new Date(NOW.getTime() - 90_000).toISOString(), title: "Got OH to start Sponge" });
+    post(store, { title: "Not asked to open" });
+    const second = post(store, { open: true, ohSession: "oh-2", url: "https://example.org/b", title: "Asked while Sponge started again" });
+    const events = new StoreEvents(store);
+    const asked: TabRequest[] = [];
+    events.onTab((o) => asked.push(o));
+    expect(events.recentRequests().map((r) => [r.what, r.thread, r.title, r.ohSession])).toEqual([
+      ["open", first.thread, "Got OH to start Sponge", "oh-1"],
+      ["open", second.thread, "Asked while Sponge started again", "oh-2"],
+    ]);
+    events.check();
+    expect(asked).toEqual([]);
+    const third = post(store, { open: true, ohSession: "oh-1", title: "Asked after" });
+    events.check();
+    expect(asked.map((r) => r.thread)).toEqual([third.thread]);
+    expect(events.recentRequests().map((r) => r.thread)).toEqual([first.thread, second.thread]);
+  });
+
   test("asks to open and close a tab come from any program, name the newest version, and reload no list", () => {
     const path = join(scratch(), "store", "sponge.sqlite");
     const store = new LinksStore(path, OWNER, { now: () => NOW });
@@ -544,6 +565,12 @@ describe("serve --json", () => {
       ...(agent ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cli-session", OH_SESSION_ID: "oh-7" } : {}),
     });
     const cli = join(import.meta.dir, "..", "src", "cli.ts");
+    const sponge = (...args: string[]) => {
+      const r = Bun.spawnSync([process.execPath, cli, ...args], { env: env(true), cwd: dir, stdout: "pipe", stderr: "pipe" });
+      if (r.exitCode !== 0) throw new Error(`oh-sponge ${args[0]} failed: ${r.stderr.toString()}`);
+      return r.stdout.toString();
+    };
+    sponge("post", "https://example.org/before", "--title", "Posted before Sponge started", "--why", "Its ask started Sponge", "--open");
     const serve = Bun.spawn([process.execPath, cli, "serve", "--json"], { env: env(false), cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const reader = serve.stdout.getReader();
     const decoder = new TextDecoder();
@@ -568,27 +595,24 @@ describe("serve --json", () => {
         buffer += decoder.decode(got.value, { stream: true });
       }
     };
-    const sponge = (...args: string[]) => {
-      const r = Bun.spawnSync([process.execPath, cli, ...args], { env: env(true), cwd: dir, stdout: "pipe", stderr: "pipe" });
-      if (r.exitCode !== 0) throw new Error(`oh-sponge ${args[0]} failed: ${r.stderr.toString()}`);
-      return r.stdout.toString();
-    };
     try {
       const address = await nextLine(20_000);
       expect(String(address.url)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/);
       expect(String(address.files)).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       expect(address.files).not.toBe(new URL(String(address.url)).origin);
-      expect(await nextLine()).toEqual({ event: "attention", new: 0, thread: null, title: null, ohSession: null, bySession: {} });
+      // The post whose `--open` came just before Sponge started is asked for again.
+      expect(await nextLine()).toMatchObject({ event: "attention", new: 1, title: "Posted before Sponge started", ohSession: "oh-7", bySession: { "oh-7": 1 } });
+      expect(await nextLine()).toMatchObject({ event: "open", kind: "link", title: "Posted before Sponge started", url: "https://example.org/before", ohSession: "oh-7" });
 
       sponge("post", "https://example.org/coverage", "--title", "Coverage by package", "--why", "You asked which packages lack tests", "--open");
       const told = [await nextLine(), await nextLine()];
       expect(told[0]).toMatchObject({ event: "open", kind: "link", title: "Coverage by package", url: "https://example.org/coverage", ohSession: "oh-7", session: "cli-session" });
-      expect(told[1]).toMatchObject({ event: "attention", new: 1, title: "Coverage by package", ohSession: "oh-7", bySession: { "oh-7": 1 } });
+      expect(told[1]).toMatchObject({ event: "attention", new: 2, title: "Coverage by package", ohSession: "oh-7", bySession: { "oh-7": 2 } });
 
       // A file post opens from the viewer, on its own port.
       writeFileSync(join(dir, "report.html"), "<!doctype html><title>Report</title><p>Three packages fell under 80%.</p>");
       sponge("post", join(dir, "report.html"), "--as", "report", "--title", "Coverage report", "--why", "You asked for the numbers");
-      expect(await nextLine()).toMatchObject({ event: "attention", new: 2 });
+      expect(await nextLine()).toMatchObject({ event: "attention", new: 3 });
       expect(sponge("open", "report")).toStartWith("Asked OH to show “Coverage report”.");
       const opened = await nextLine();
       expect(opened).toMatchObject({ event: "open", kind: "file", title: "Coverage report", ohSession: "oh-7" });

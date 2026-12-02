@@ -2,19 +2,34 @@
 import { useEffect, useState } from "react";
 import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
 import type { PostKind } from "../src/posts.ts";
-import { addressOf, encodePath, highlight, hostOf, openLink, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+import { addressOf, encodePath, highlight, hostOf, opensInPanel, openPostAt, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
 
 const MADE: Record<PostKind, string> = { link: "posted a link", page: "posted a page", file: "posted files", note: "wrote a note" };
 
 /** A post's files, each a link to it in the viewer. Opening one counts as opening the post. */
 function Files({ post, onOpen }: { post: Post; onOpen(): void }) {
   const shown = post.files.slice(0, 50);
+  const at = (path: string) => post.filesAt + encodePath(path);
   return (
     <ul className="files">
       {shown.map((f) => (
         <li key={f.path}>
           {post.filesAt ? (
-            <a className="path" href={post.filesAt + encodePath(f.path)} target="_blank" rel="noopener noreferrer" onClick={onOpen} onAuxClick={onOpen}>
+            <a
+              className="path"
+              href={at(f.path)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                // In OH the file opens in the post's tab, beside the session.
+                if (opensInPanel(post)) {
+                  e.preventDefault();
+                  openPostAt(post, at(f.path));
+                }
+                onOpen();
+              }}
+              onAuxClick={onOpen}
+            >
               {f.path}
             </a>
           ) : (
@@ -48,7 +63,20 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
         <div className="row-title">
           {dot && <span className="dot" title="New since you last looked" />}
           {to ? (
-            <a href={to} target="_blank" rel="noopener noreferrer" title={post.url ?? undefined} onClick={() => onOpen(false)} onAuxClick={() => onOpen(false)}>
+            <a
+              href={to}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={post.url ?? undefined}
+              onClick={(e) => {
+                // In OH a page or file post opens in a tab beside the session, not a window.
+                if (opensInPanel(post)) {
+                  e.preventDefault();
+                  onOpen(true);
+                } else onOpen(false);
+              }}
+              onAuxClick={() => onOpen(false)}
+            >
               {highlight(post.title, terms)}
             </a>
           ) : (
@@ -116,7 +144,7 @@ export function usePostActions(reload: () => void) {
       const to = addressOf(post);
       if (openHere) {
         if (!to) return shell.toast(post.elsewhere ? "Its files are on the Mac it was posted from." : "Its files are no longer on this Mac.");
-        openLink(to);
+        openPostAt(post, to);
       }
       void mark(post, "opened", true).then(reload, () => {});
     },

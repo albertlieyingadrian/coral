@@ -199,6 +199,23 @@ export function openLink(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+type PanelHost = { postMessage(message: unknown): void };
+
+/** OH's panel, when the page runs in it. It shows page and file posts in a tab of their own. */
+function panelHost(): PanelHost | undefined {
+  return (window as { webkit?: { messageHandlers?: { sponge?: PanelHost } } }).webkit?.messageHandlers?.sponge;
+}
+
+/** Whether opening this post hands it to OH, which shows it in a tab beside the session. */
+export const opensInPanel = (post: Post): boolean => (post.kind === "page" || post.kind === "file") && panelHost() !== undefined;
+
+/** Open a post at `to`: in OH's panel a page or file post opens in a tab, and anything else in a new window. */
+export function openPostAt(post: Post, to: string) {
+  const host = opensInPanel(post) ? panelHost() : undefined;
+  if (host) host.postMessage({ open: { thread: post.thread, kind: post.kind, title: post.title, url: to } });
+  else openLink(to);
+}
+
 export function size(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   if (bytes < 1e6) return `${Math.round(bytes / 1e3)} KB`;

@@ -308,6 +308,21 @@ describe("the page's calls", () => {
     }
   });
 
+  test("one post's newest version, as OH asks for a tab", async () => {
+    const { store } = storeAt();
+    try {
+      const call = caller(store);
+      const thread = post(store, { title: "Pricing page" });
+      const found = await call("GET", `/api/post?thread=${thread}`);
+      expect(found.status).toBe(200);
+      expect(found.data.post).toMatchObject({ thread, title: "Pricing page", who: "Claude" });
+      expect((await call("GET", "/api/post?thread=0000000000000000")).status).toBe(404);
+      expect((await call("GET", "/api/post")).status).toBe(404);
+    } finally {
+      store.close();
+    }
+  });
+
   test("opening, archiving and pinning a post, and undoing it", async () => {
     const { store } = storeAt();
     try {

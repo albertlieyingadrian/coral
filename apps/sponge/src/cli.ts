@@ -597,6 +597,8 @@ async function run(access: Access, command: string, rest: string[], values: Valu
         line({ event: "attention", ...served.events.attention() });
         served.events.onAttention((attention) => line({ event: "attention", ...attention }));
         served.events.onTab(({ what, ...request }) => line({ event: what, ...request }));
+        // Asks from just before it started, such as the post whose `--open` got OH to start it.
+        for (const { what, ...request } of served.events.recentRequests()) line({ event: what, ...request });
       } else console.log(`Sponge is at ${served.url}\nPosted files open from ${served.files.origin}.\nStop with Control-C.`);
       await new Promise<void>((resolve) => {
         const stop = () => void served.close().then(resolve, resolve);

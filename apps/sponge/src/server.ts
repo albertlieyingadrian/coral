@@ -160,6 +160,13 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
       if (typeof b.through !== "string" || Number.isNaN(Date.parse(b.through))) return json({ error: "through is not a time" }, 400);
       return json({ seen: store.markForYouSeen(new Date(b.through)) });
     }
+    // One post's newest version, for OH: a tab keeps the post's thread and asks for its address each
+    // time it loads, since the file viewer's addresses change when Sponge starts again.
+    if (request.method === "GET" && path === "/api/post") {
+      const thread = (url.searchParams.get("thread") ?? "").slice(0, 64);
+      const view = thread ? store.posts.view(thread) : null;
+      return view && view.kind !== "note" ? json({ post: shown(view) }) : json({ error: "There is no such post." }, 404);
+    }
     if (request.method === "GET" && path === "/api/posts") {
       const kinds = (url.searchParams.get("kind") ?? "").split(",").filter((k): k is PostKind => (FOR_PERSON as string[]).includes(k));
       const filter = { kinds: kinds.length ? kinds : FOR_PERSON, words: wordsOf(url), archived: url.searchParams.get("archived") === "1", pinnedFirst: true };

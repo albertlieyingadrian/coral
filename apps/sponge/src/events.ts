@@ -60,6 +60,8 @@ export interface TabRequest {
 /** A request counts only this soon after it was made, so a late one never pops up. */
 const REQUEST_WITHIN_MS = 120_000;
 
+type UseRow = { what: "open" | "close"; post: string | null; oh_session: string | null; session: string | null; at: string };
+
 export interface EventsOptions {
   /** Where the file viewer serves a post's files (viewer.ts). */
   filesAddress?(post: PostView): string | null;
@@ -89,6 +91,8 @@ export class StoreEvents {
   private current: Attention;
   /** Uses after this row were not looked at for requests. */
   private requestedThrough: number;
+  /** The last use before this reader started. */
+  private readonly startedThrough: number;
   private readonly changeListeners = new Set<Listener<Change>>();
   private readonly attentionListeners = new Set<Listener<Attention>>();
   private readonly tabListeners = new Set<Listener<TabRequest>>();
@@ -99,7 +103,7 @@ export class StoreEvents {
   ) {
     this.counters = this.readCounters();
     this.signature = this.readSignature();
-    this.requestedThrough = this.signature.uses;
+    this.requestedThrough = this.startedThrough = this.signature.uses;
     this.current = this.readAttention();
   }
 
@@ -149,23 +153,42 @@ export class StoreEvents {
     if (links || posts) for (const listener of this.changeListeners) safely(listener, { links, posts });
   }
 
+  /**
+   * Requests made in the last two minutes, before this reader started, oldest first. A program that
+   * starts now acts on them, so the post whose `--open` got OH to start Sponge still shows, and an ask
+   * made while Sponge was starting again is not lost. Later requests come through `onTab`.
+   */
+  recentRequests(): TabRequest[] {
+    const since = new Date(this.store.now().getTime() - REQUEST_WITHIN_MS).toISOString();
+    const rows = this.store.db
+      .query("SELECT what, post, oh_session, session, at FROM uses WHERE at >= ? AND rowid <= ? AND what IN ('open', 'close') ORDER BY rowid")
+      .all(since, this.startedThrough) as UseRow[];
+    return this.toRequests(rows);
+  }
+
   private requests(lastRow: number): void {
     // The newest uses were removed, so their row numbers may be used again.
     if (lastRow < this.requestedThrough) this.requestedThrough = lastRow;
     if (lastRow === this.requestedThrough) return;
     const rows = this.store.db
       .query("SELECT what, post, oh_session, session, at FROM uses WHERE rowid > ? AND what IN ('open', 'close') ORDER BY rowid")
-      .all(this.requestedThrough) as { what: "open" | "close"; post: string | null; oh_session: string | null; session: string | null; at: string }[];
+      .all(this.requestedThrough) as UseRow[];
     this.requestedThrough = lastRow;
+    for (const request of this.toRequests(rows)) for (const listener of this.tabListeners) safely(listener, request);
+  }
+
+  /** The requests still fresh, each naming its post's newest version. */
+  private toRequests(rows: UseRow[]): TabRequest[] {
     const now = this.store.now().getTime();
+    const out: TabRequest[] = [];
     for (const r of rows) {
       if (now - Date.parse(r.at) > REQUEST_WITHIN_MS) continue;
       const view = r.post ? this.store.posts.view(r.post) : null;
       if (!view || view.kind === "note") continue;
       const url = view.kind === "file" ? (this.options.filesAddress?.(view) ?? null) : view.url;
-      const request: TabRequest = { what: r.what, thread: view.thread, post: view.id, kind: view.kind, title: view.title, url, ohSession: r.oh_session, session: r.session, at: r.at };
-      for (const listener of this.tabListeners) safely(listener, request);
+      out.push({ what: r.what, thread: view.thread, post: view.id, kind: view.kind, title: view.title, url, ohSession: r.oh_session, session: r.session, at: r.at });
     }
+    return out;
   }
 
   private readCounters(): Counters {
