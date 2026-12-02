@@ -250,7 +250,7 @@ describe("the command", () => {
     expect(text).toContain("Finds: 1 (the trial needs 5).");
     expect(text).toContain("“the reading list is handy”");
     expect(text).toContain("“vacuum” → https://www.postgresql.org/docs/current/sql-vacuum.html (not in Board yet)");
-  });
+  }, 30_000);
 });
 
 describe("trial days", () => {

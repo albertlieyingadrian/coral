@@ -23,16 +23,17 @@ function device(name: string) {
 const studio = device("Studio"), laptop = device("Laptop");
 const agent = { kind: "agent", provider: "openai", app: "codex" } as const;
 const at = new Date().toISOString();
+const earlier = (minutes: number) => new Date(Date.parse(at) - minutes * 60_000).toISOString();
 const scope = "github.com/example/daybook";
 const titles = ["Release checklist", "Keyboard shortcuts", "Reading queue", "Usage by project", "Build guide"];
 for (const [i, title] of titles.entries()) {
-  studio.posts.add({ id: (i + 1).toString(16).padStart(16, "0"), kind: "link", at, scope, by: agent,
+  studio.posts.add({ id: (i + 1).toString(16).padStart(16, "0"), kind: "link", at: earlier(i + 2), scope, by: agent,
     title, url: "https://example.org/review/" + i }, "cli");
 }
 const report = "Release review";
 const html = "<!doctype html><html><title>Release review</title><h1>Signed release review</h1><p>Build ready for distribution.</p>" + "<!-- layout fixture -->".repeat(5100) + "</html>";
 const file = asFile("index.html", new TextEncoder().encode(html));
-studio.posts.add({ id: "0000000000000006", kind: "page", at, scope, by: agent,
+studio.posts.add({ id: "0000000000000006", kind: "page", at: earlier(1), scope, by: agent,
   title: "Live build preview", url: "http://127.0.0.1:4173/" }, "cli");
 studio.posts.add({ id: "0000000000000007", at, by: agent, scope, kind: "file", title: report,
   why: "Signing and download checks for the next build.", files: [{ path: file.path, bytes: file.bytes, sha256: file.sha256 }] }, "cli", () => file.data);
@@ -57,6 +58,7 @@ try {
   await page.goto(library.url + "?tab=posts");
   const row = page.locator(".row").filter({ hasText: report });
   await row.getByText(/Syncing/).waitFor();
+  await row.scrollIntoViewIfNeeded();
   assert.match(await row.innerText(), /Studio/);
   const preview = page.locator(".row").filter({ hasText: "Live build preview" });
   await preview.getByText("Live on Studio").waitFor();
