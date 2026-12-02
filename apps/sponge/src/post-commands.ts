@@ -486,7 +486,9 @@ export function copy(ctx: PostContext, ref: string | undefined, dest: string | u
 /**
  * Ask OH to show a post in a tab beside the session, or to close that tab. OH reads the ask from
  * Sponge and shows it at once only for the session the person is looking at (RFC 0002, "Who may
- * open the panel"); the post stays in For you either way.
+ * open the panel"); the post stays in For you either way. An address that isn't on this Mac never
+ * opens on an agent's ask: OH shows it in For you, and it opens in the person's browser when they
+ * click it.
  */
 export function tab(ctx: PostContext, what: "open" | "close", ref: string | undefined): number {
   const { view } = find(ctx, ref);
@@ -496,10 +498,25 @@ export function tab(ctx: PostContext, what: "open" | "close", ref: string | unde
   const applied = ctx.commit({ ...e, kind: what, thread: view.thread, ohSession: ctx.env.OH_SESSION_ID });
   if (ctx.flag("json")) ctx.print(JSON.stringify({ [what === "open" ? "opened" : "closed"]: view.title, handedIn: !applied, thread: view.thread }));
   else if (!applied) ctx.print(`Handed in: ${what} “${view.title}”.\n${HANDED_IN}`);
+  else if (what === "open" && opensInBrowser(view)) ctx.print(`Asked OH to show “${view.title}”. It opens in the person's browser only when they click it, so it waits for them in Sponge, under For you.`);
   else if (what === "open") ctx.print(`Asked OH to show “${view.title}”. If the person is looking at another session, it waits for them in Sponge, under For you.`);
   else ctx.print(`Asked OH to close “${view.title}”. It stays in Sponge.`);
   if (!ctx.env.OH_SESSION_ID && what === "open") ctx.warn("This session does not run in OH, so nothing opens on its own. The person finds it in Sponge.");
   return 0;
+}
+
+/**
+ * Whether OH opens a post in the person's browser, on their click, rather than in a tab: a link, or a
+ * page that isn't on this Mac (`SpongeTabs.opening` in Oh.app).
+ */
+function opensInBrowser(view: PostView): boolean {
+  if (view.kind === "link") return true;
+  if (view.kind !== "page" || !view.url) return false;
+  try {
+    return !["127.0.0.1", "localhost", "[::1]", "::1"].includes(new URL(view.url).hostname.toLowerCase());
+  } catch {
+    return true;
+  }
 }
 
 export function markPost(ctx: PostContext, command: "archive" | "unarchive" | "rename" | "pin" | "unpin", ref: string | undefined, rest: string[]): number {

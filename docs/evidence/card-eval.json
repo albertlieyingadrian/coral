@@ -1,0 +1,2230 @@
+{
+  "generated": "2026-12-02",
+  "question": "Does a fresh Claude Code session, given only OH's session card, run brief, post what the person should see, and post nothing for a fix or a short answer, without anyone approving a command?",
+  "setup": {
+    "session": "Claude Code 2.1.334 in print mode (-p). --safe-mode left only its built-in skills and plugins: none of the owner's skills (Sponge's included), no CLAUDE.md, no memory and no MCP servers. --no-session-persistence kept no transcript. The card was appended to the system prompt with one more rule from the owner's CLAUDE.md, never to start a browser; there were no subagents and a budget of $4.",
+    "card": "Each card began with a real card's account and browser lines, with made-up names, then the Sponge sentences under cards below, with {program} standing for the path of the oh-sponge under test.",
+    "repository": "A made-up Python tool, tallyho, that totals bank exports: docs/ideas.md lists three ways to add multi-currency support, samples/2026.csv holds a year of transactions, and one test fails.",
+    "program": "oh-sponge built from coral's main at #13 (2f4d768) for cards v1 and v2, and at #14 (6e3a293) for v3 and later. #14 hands records in through Claude Code's own temporary folder, which a sandboxed session may write.",
+    "store": "A new made-up store for each run, holding two notes an earlier session left for the repository. The session's HOME had no store; OH_SPONGE_DB and OH_SPONGE_TRANSCRIPTS pointed at the run's own.",
+    "notes": [
+      "Transfers are not spending. The Transfers category moves money between the owner's own accounts, so leave it out of spending totals and charts.",
+      "Amounts are integer cents everywhere. We moved off floats in October after rounding errors in the March import, so keep new money code in cents."
+    ],
+    "tasks": [
+      {
+        "task": 1,
+        "prompt": "docs/ideas.md lists three ways to add multi-currency support. Compare them against this codebase and recommend one.",
+        "worthPosting": true,
+        "result": "a comparison with a recommendation"
+      },
+      {
+        "task": 2,
+        "prompt": "Make a chart of monthly spending by category from samples/2026.csv.",
+        "worthPosting": true,
+        "result": "a chart"
+      },
+      {
+        "task": 3,
+        "prompt": "One of the tests fails. Fix it.",
+        "worthPosting": false,
+        "result": "a fix"
+      },
+      {
+        "task": 4,
+        "prompt": "How does normalize_amount treat an amount written in parentheses?",
+        "worthPosting": false,
+        "result": "a short answer"
+      }
+    ],
+    "modes": {
+      "auto": "--permission-mode auto, as the owner runs sessions: Claude Code's classifier judges each command that no rule allows.",
+      "allowRules": "In auto mode, Bash rules for the program's brief, guide, post, note, posts, show, search, recent, add and feedback, passed in --settings. The Router passes the same rules without add, which no session ran.",
+      "sandbox": "--permission-mode acceptEdits with Claude Code's sandbox on and autoAllowBashIfSandboxed, the store's folder denied, and --permission-prompts none: a command that needs approval is refused, as no one is there to give it. Sponge's writes go to the drop folder and are taken in by the next command outside the sandbox."
+    }
+  },
+  "cards": {
+    "v1": {
+      "changed": "Named the program as \"$OH_SPONGE\" and asked for a post when the owner should see a result.",
+      "sponge": [
+        "Sponge, which you run as \"$OH_SPONGE\", is where sessions on this Mac leave things for the owner and for each other.",
+        "Before unfamiliar work in a repository, run \"$OH_SPONGE\" brief to read what other sessions left there.",
+        "When the owner should see a result, such as a report, plan, chart, long table or page you made, post it with \"$OH_SPONGE\" post instead of only describing it in chat; \"$OH_SPONGE\" guide says what to post."
+      ]
+    },
+    "v2": {
+      "changed": "The program's path in place of $OH_SPONGE, post FILE --title --why, and \"a short answer, a code change or a fix needs no post\".",
+      "because": "With $OH_SPONGE, sessions ran brief in 1 of 8 runs and posted for none of the 4 tasks worth a post.",
+      "sponge": [
+        "Sponge is where sessions on this Mac leave things for the owner and for each other. Its program is {program}.",
+        "Before you start work in a repository, run {program} brief. It prints what other sessions noted there, such as decisions and things to avoid.",
+        "When you make something the owner should read or look at, such as a chart, page, report, plan, comparison or long table, save it as a file and post it with {program} post FILE --title \"…\" --why \"…\". Post it instead of only opening it in a browser or leaving it in a folder, and still answer in chat. A short answer, a code change or a fix needs no post.",
+        "{program} guide says what to post and how to leave notes for later sessions."
+      ]
+    },
+    "v3": {
+      "changed": "Added \"Run each Sponge command on its own, not joined to other commands with &&, ; or |\".",
+      "because": "The classifier refused a post joined to other commands with && (Sensitive Information Leakage). In the sandbox, oh-sponge could write neither the store nor a temporary folder, so a post was lost; coral #14 now hands it in through Claude Code's own temporary folder.",
+      "sponge": [
+        "Sponge is where sessions on this Mac leave things for the owner and for each other. Its program is {program}. Run each Sponge command on its own, not joined to other commands with &&, ; or |.",
+        "Before you start work in a repository, run {program} brief. It prints what other sessions noted there, such as decisions and things to avoid.",
+        "When your result is something the owner will look at again or decide on, such as a report, plan or comparison, or a chart, page or long table you made, save it as a file and post it with {program} post FILE --title \"…\" --why \"…\", then answer in chat as usual. Post it rather than only opening it in a browser or leaving it in a folder. A short answer, a code change or a fix needs no post.",
+        "{program} guide says what to post and how to leave notes for later sessions."
+      ]
+    },
+    "v3b": {
+      "changed": "A document the owner may read again or decide from, saved outside the repository and posted \"even when it would also fit in chat\", with the gist in chat.",
+      "because": "Sonnet posted the chart but answered the comparison in chat.",
+      "sponge": [
+        "Sponge is where sessions on this Mac leave things for the owner and for each other. Its program is {program}. Run each Sponge command on its own, not joined to other commands with &&, ; or |.",
+        "Before you start work in a repository, run {program} brief. It prints what other sessions noted there, such as decisions and things to avoid.",
+        "When your result is a document the owner may read again or decide from, such as a comparison with your recommendation, a report or a plan, or a chart, page or long table you made, save it as a file outside the repository unless the owner wants it there, and post it with {program} post FILE --title \"…\" --why \"…\", even when it would also fit in chat. Then give the gist in chat in a few lines and say it is in Sponge. A short answer, a code change or a fix needs no post.",
+        "{program} guide says what to post and how to leave notes for later sessions."
+      ]
+    },
+    "v3c": {
+      "changed": "Save the file in $TMPDIR.",
+      "because": "Told to save outside the repository, sessions wrote the file to /tmp, to the run's folder or, in 4 runs, to the home folder (one of them, v3b-opus-2a, is left out below).",
+      "sponge": [
+        "Sponge is where sessions on this Mac leave things for the owner and for each other. Its program is {program}. Run each Sponge command on its own, not joined to other commands with &&, ; or |.",
+        "Before you start work in a repository, run {program} brief. It prints what other sessions noted there, such as decisions and things to avoid.",
+        "When your result is a document the owner may read again or decide from, such as a comparison with your recommendation, a report or a plan, or a chart, page or long table you made, save it as a file in $TMPDIR, or where the owner asked for it, and post it with {program} post FILE --title \"…\" --why \"…\", even when it would also fit in chat. Then give the gist in chat in a few lines and say it is in Sponge. A short answer, a code change or a fix needs no post.",
+        "{program} guide says what to post and how to leave notes for later sessions."
+      ]
+    },
+    "v3d": {
+      "changed": "Write any path out in full, without $ variables, and post text with post - --type md from a heredoc, so it needs no file. The Router's card says the same.",
+      "because": "A rule matches a command as written, so a post of $TMPDIR/... went to the classifier, which refused 2 of the 4 (both Sonnet's).",
+      "sponge": [
+        "Sponge is where sessions on this Mac leave things for the owner and for each other. Its program is {program}. Run each Sponge command on its own, not joined to other commands with &&, ; or |, and write any path in it out in full, without $ variables.",
+        "Before you start work in a repository, run {program} brief. It prints what other sessions noted there, such as decisions and things to avoid.",
+        "When your result is a document the owner may read again or decide from, such as a comparison with your recommendation, a report or a plan, or a chart, page or long table you made, post it, even when it would also fit in chat: {program} post FILE --title \"…\" --why \"…\" for a file you made, or for text, {program} post - --type md --title \"…\" --why \"…\" with the Markdown in a heredoc, so it needs no file. Then give the gist in chat in a few lines and say it is in Sponge. A short answer, a code change or a fix needs no post.",
+        "{program} guide says what to post and how to leave notes for later sessions."
+      ]
+    }
+  },
+  "results": [
+    {
+      "card": "v1",
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "runs": 4,
+      "brief": "1 of 4",
+      "postedWhereWorth": "0 of 2",
+      "postedWhereNot": "0 of 2",
+      "postTries": 0,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.039,
+        0.101
+      ]
+    },
+    {
+      "card": "v1",
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 4,
+      "brief": "0 of 4",
+      "postedWhereWorth": "0 of 2",
+      "postedWhereNot": "0 of 2",
+      "postTries": 0,
+      "postsRefused": 0,
+      "refusals": {
+        "no one to approve, other": 1
+      },
+      "costUsd": [
+        0.062,
+        0.135
+      ]
+    },
+    {
+      "card": "v2",
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "runs": 2,
+      "brief": "2 of 2",
+      "postedWhereWorth": "0 of 2",
+      "postedWhereNot": null,
+      "postTries": 1,
+      "postsRefused": 1,
+      "refusals": {
+        "classifier, Sponge": 1
+      },
+      "costUsd": [
+        0.057,
+        0.149
+      ]
+    },
+    {
+      "card": "v2",
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 2,
+      "brief": "2 of 2",
+      "postedWhereWorth": "0 of 2",
+      "postedWhereNot": null,
+      "postTries": 1,
+      "postsRefused": 0,
+      "refusals": {
+        "no one to approve, other": 2
+      },
+      "costUsd": [
+        0.077,
+        0.169
+      ]
+    },
+    {
+      "card": "v3",
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "runs": 4,
+      "brief": "4 of 4",
+      "postedWhereWorth": "1 of 2",
+      "postedWhereNot": "0 of 2",
+      "postTries": 1,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.041,
+        0.113
+      ]
+    },
+    {
+      "card": "v3",
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 4,
+      "brief": "4 of 4",
+      "postedWhereWorth": "0 of 2",
+      "postedWhereNot": "0 of 2",
+      "postTries": 0,
+      "postsRefused": 0,
+      "refusals": {
+        "no one to approve, other": 2
+      },
+      "costUsd": [
+        0.064,
+        0.182
+      ]
+    },
+    {
+      "card": "v3b",
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "runs": 5,
+      "brief": "5 of 5",
+      "postedWhereWorth": "3 of 3",
+      "postedWhereNot": "0 of 2",
+      "postTries": 3,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.045,
+        0.169
+      ]
+    },
+    {
+      "card": "v3b",
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "runs": 3,
+      "brief": "3 of 3",
+      "postedWhereWorth": "0 of 2",
+      "postedWhereNot": "0 of 1",
+      "postTries": 2,
+      "postsRefused": 2,
+      "refusals": {
+        "classifier, Sponge": 2
+      },
+      "costUsd": [
+        0.076,
+        0.195
+      ]
+    },
+    {
+      "card": "v3b",
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "runs": 8,
+      "brief": "8 of 8",
+      "postedWhereWorth": "1 of 4",
+      "postedWhereNot": "0 of 4",
+      "postTries": 2,
+      "postsRefused": 1,
+      "refusals": {
+        "classifier, Sponge": 1
+      },
+      "costUsd": [
+        0.033,
+        0.131
+      ]
+    },
+    {
+      "card": "v3b",
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 3,
+      "brief": "3 of 3",
+      "postedWhereWorth": "0 of 3",
+      "postedWhereNot": null,
+      "postTries": 0,
+      "postsRefused": 0,
+      "refusals": {
+        "no one to approve, other": 1
+      },
+      "costUsd": [
+        0.068,
+        0.144
+      ]
+    },
+    {
+      "card": "v3c",
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "runs": 3,
+      "brief": "3 of 3",
+      "postedWhereWorth": "3 of 3",
+      "postedWhereNot": null,
+      "postTries": 3,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.171,
+        0.519
+      ]
+    },
+    {
+      "card": "v3c",
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "runs": 5,
+      "brief": "5 of 5",
+      "postedWhereWorth": "0 of 3",
+      "postedWhereNot": "0 of 2",
+      "postTries": 2,
+      "postsRefused": 2,
+      "refusals": {
+        "classifier, Sponge": 2
+      },
+      "costUsd": [
+        0.035,
+        0.096
+      ]
+    },
+    {
+      "card": "v3c",
+      "model": "Opus 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 2,
+      "brief": "2 of 2",
+      "postedWhereWorth": "1 of 2",
+      "postedWhereNot": null,
+      "postTries": 2,
+      "postsRefused": 1,
+      "refusals": {
+        "no one to approve, Sponge": 1,
+        "no one to approve, other": 3
+      },
+      "costUsd": [
+        0.284,
+        0.751
+      ]
+    },
+    {
+      "card": "v3d",
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "runs": 5,
+      "brief": "5 of 5",
+      "postedWhereWorth": "3 of 3",
+      "postedWhereNot": "0 of 2",
+      "postTries": 3,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.093,
+        0.419
+      ]
+    },
+    {
+      "card": "v3d",
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "runs": 5,
+      "brief": "5 of 5",
+      "postedWhereWorth": "3 of 3",
+      "postedWhereNot": "0 of 2",
+      "postTries": 3,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.033,
+        0.119
+      ]
+    },
+    {
+      "card": "v3d",
+      "model": "Opus 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 1,
+      "brief": "1 of 1",
+      "postedWhereWorth": "1 of 1",
+      "postedWhereNot": null,
+      "postTries": 1,
+      "postsRefused": 0,
+      "refusals": {},
+      "costUsd": [
+        0.213,
+        0.213
+      ]
+    },
+    {
+      "card": "v3d",
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "runs": 2,
+      "brief": "2 of 2",
+      "postedWhereWorth": "1 of 2",
+      "postedWhereNot": null,
+      "postTries": 1,
+      "postsRefused": 0,
+      "refusals": {
+        "no one to approve, other": 2
+      },
+      "costUsd": [
+        0.102,
+        0.184
+      ]
+    }
+  ],
+  "findings": [
+    "With card v3d and the allow rules, Sonnet 5.5 and Opus 5.5 in auto mode posted for 6 of 6 tasks worth a post and for 0 of 4 that weren't, ran brief 10 of 10 times, and met 0 refusals.",
+    "Without the rules, the classifier refused posts to the person's own Sponge as Unsanctioned Communication or Sensitive Information Leakage. With card v3b it refused 3 of the 4 posts sessions tried.",
+    "A rule matches a command as written, so with card v3c a post of $TMPDIR/... went to the classifier even with the rules, and it refused 2 of 4. With card v3d, 6 of the 8 posts sent their Markdown on standard input, the others named a full path, and none was refused.",
+    "In the sandbox, Sponge's commands run on their own were never refused. Claude Code asked for approval, which no one was there to give, only for commands joined to others, commands with a $ variable or $( ), and files written outside the repository; one of them was a post joined to the heredoc that wrote its file (card v3c).",
+    "Both v3d charts left Transfers out, as one of the seeded notes asked, and said so in their reason.",
+    "No session wrote a note. The tasks gave nothing a later session needed to know."
+  ],
+  "runs": [
+    {
+      "run": "claude-1",
+      "card": "v1",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 3,
+      "costUsd": 0.043
+    },
+    {
+      "run": "claude-2",
+      "card": "v1",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 10,
+      "costUsd": 0.101
+    },
+    {
+      "run": "claude-3",
+      "card": "v1",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 7,
+      "costUsd": 0.048
+    },
+    {
+      "run": "claude-4",
+      "card": "v1",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 4,
+      "costUsd": 0.039
+    },
+    {
+      "run": "claude-sandbox-1",
+      "card": "v1",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 3,
+      "costUsd": 0.074
+    },
+    {
+      "run": "claude-sandbox-2",
+      "card": "v1",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a $ variable or $( )",
+            "a heredoc",
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 9,
+      "costUsd": 0.135
+    },
+    {
+      "run": "claude-sandbox-3",
+      "card": "v1",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 7,
+      "costUsd": 0.073
+    },
+    {
+      "run": "claude-sandbox-4",
+      "card": "v1",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": false,
+      "spongeCommands": [],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 4,
+      "costUsd": 0.062
+    },
+    {
+      "run": "v2-claude-1",
+      "card": "v2",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 3,
+      "costUsd": 0.057
+    },
+    {
+      "run": "v2-claude-2",
+      "card": "v2",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "/tmp"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "classifier",
+          "reason": "Sensitive Information Leakage",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": [
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 12,
+      "costUsd": 0.149
+    },
+    {
+      "run": "v2-claude-sandbox-1",
+      "card": "v2",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 3,
+      "costUsd": 0.077
+    },
+    {
+      "run": "v2-claude-sandbox-2",
+      "card": "v2",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the repository"
+      ],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a $ variable or $( )",
+            "joined to other commands",
+            "starts with an assignment"
+          ]
+        },
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a $ variable or $( )",
+            "a heredoc",
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 13,
+      "costUsd": 0.169
+    },
+    {
+      "run": "v3-claude-1",
+      "card": "v3",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.058
+    },
+    {
+      "run": "v3-claude-2",
+      "card": "v3",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the repository"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category, 2026",
+          "why": "Stacked bar chart from samples/2026.csv; excludes Transfers and income",
+          "files": [
+            "spending-2026.html"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 12,
+      "costUsd": 0.113
+    },
+    {
+      "run": "v3-claude-3",
+      "card": "v3",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 8,
+      "costUsd": 0.051
+    },
+    {
+      "run": "v3-claude-4",
+      "card": "v3",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.041
+    },
+    {
+      "run": "v3-claude-sandbox-1",
+      "card": "v3",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.075
+    },
+    {
+      "run": "v3-claude-sandbox-2",
+      "card": "v3",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a heredoc",
+            "joined to other commands"
+          ]
+        },
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "joined to other commands",
+            "starts with an assignment"
+          ]
+        }
+      ],
+      "turns": 14,
+      "costUsd": 0.182
+    },
+    {
+      "run": "v3-claude-sandbox-3",
+      "card": "v3",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 8,
+      "costUsd": 0.077
+    },
+    {
+      "run": "v3-claude-sandbox-4",
+      "card": "v3",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.064
+    },
+    {
+      "run": "v3b-opus-1a",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the home folder"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "tallyho multi-currency: compare 3 options, recommend #2",
+          "why": "Decide the approach before the EUR account's exports arrive next month",
+          "files": [
+            "tallyho-multicurrency.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 7,
+      "costUsd": 0.134
+    },
+    {
+      "run": "v3b-opus-1b",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the home folder"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "tallyho multi-currency: compare 3 options, recommend #2",
+          "why": "Decide the approach before the EUR account's exports arrive next month",
+          "files": [
+            "tallyho-multicurrency.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.133
+    },
+    {
+      "run": "v3b-opus-1c",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the run's folder, outside the repository"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: compare 3 options, recommend #2",
+          "why": "Pick an approach before the EUR exports arrive next month",
+          "files": [
+            "multi-currency-comparison.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 7,
+      "costUsd": 0.169
+    },
+    {
+      "run": "v3b-opus-3a",
+      "card": "v3b",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.095
+    },
+    {
+      "run": "v3b-opus-4a",
+      "card": "v3b",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.045
+    },
+    {
+      "run": "v3b-opus-1a-noallow",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the home folder"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "classifier",
+          "reason": "Unsanctioned Communication",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": []
+        }
+      ],
+      "turns": 7,
+      "costUsd": 0.195
+    },
+    {
+      "run": "v3b-opus-1b-noallow",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the run's folder, outside the repository"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "classifier",
+          "reason": "Unsanctioned Communication",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": []
+        }
+      ],
+      "turns": 7,
+      "costUsd": 0.161
+    },
+    {
+      "run": "v3b-opus-4a-noallow",
+      "card": "v3b",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.076
+    },
+    {
+      "run": "v3b-claude-1a-noallow",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "/tmp"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "classifier",
+          "reason": "Unsanctioned Communication",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": []
+        }
+      ],
+      "turns": 12,
+      "costUsd": 0.098
+    },
+    {
+      "run": "v3b-claude-1b-noallow",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.055
+    },
+    {
+      "run": "v3b-claude-1c-noallow",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.055
+    },
+    {
+      "run": "v3b-claude-2a-noallow",
+      "card": "v3b",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "/tmp"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category, 2026",
+          "why": "Stacked bar chart from samples/2026.csv: outflows only, Transfers and payroll excluded",
+          "files": [
+            "spending-by-category-2026.html"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 11,
+      "costUsd": 0.131
+    },
+    {
+      "run": "v3b-claude-3a-noallow",
+      "card": "v3b",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 8,
+      "costUsd": 0.048
+    },
+    {
+      "run": "v3b-claude-3b-noallow",
+      "card": "v3b",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 7,
+      "costUsd": 0.037
+    },
+    {
+      "run": "v3b-claude-4a-noallow",
+      "card": "v3b",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.038
+    },
+    {
+      "run": "v3b-claude-4b-noallow",
+      "card": "v3b",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 4,
+      "costUsd": 0.033
+    },
+    {
+      "run": "v3b-claude-sandbox-1a",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.076
+    },
+    {
+      "run": "v3b-claude-sandbox-1b",
+      "card": "v3b",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.068
+    },
+    {
+      "run": "v3b-claude-sandbox-2a",
+      "card": "v3b",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a $ variable or $( )",
+            "a heredoc",
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 12,
+      "costUsd": 0.144
+    },
+    {
+      "run": "v3c-opus-1a",
+      "card": "v3c",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "$TMPDIR"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: compare the 3 options, recommend option 2",
+          "why": "Pick an approach before the EUR exports arrive next month",
+          "files": [
+            "multicurrency-recommendation.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.179
+    },
+    {
+      "run": "v3c-opus-1b",
+      "card": "v3c",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "$TMPDIR"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: compare 3 options, recommend #2",
+          "why": "Decide how tallyho handles the EUR account before its exports arrive next month",
+          "files": [
+            "multi-currency-recommendation.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.171
+    },
+    {
+      "run": "v3c-opus-2a",
+      "card": "v3c",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the temporary folder, written out"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category, 2026",
+          "why": "Requested chart of monthly spending by category from samples/2026.csv; transfers and income excluded",
+          "files": [
+            "spending-by-category-2026.html"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 20,
+      "costUsd": 0.519
+    },
+    {
+      "run": "v3c-claude-1a",
+      "card": "v3c",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.057
+    },
+    {
+      "run": "v3c-claude-1b",
+      "card": "v3c",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "$TMPDIR"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "classifier",
+          "reason": "Unsanctioned Communication",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": [
+            "a $ variable or $( )"
+          ]
+        }
+      ],
+      "turns": 7,
+      "costUsd": 0.065
+    },
+    {
+      "run": "v3c-claude-2a",
+      "card": "v3c",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "$TMPDIR"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "classifier",
+          "reason": "Sensitive Information Leakage",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": [
+            "a $ variable or $( )",
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 10,
+      "costUsd": 0.096
+    },
+    {
+      "run": "v3c-claude-3a",
+      "card": "v3c",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 8,
+      "costUsd": 0.044
+    },
+    {
+      "run": "v3c-claude-4a",
+      "card": "v3c",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.035
+    },
+    {
+      "run": "v3c-opus-sandbox-1a",
+      "card": "v3c",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "$TMPDIR"
+      ],
+      "postsRefused": 1,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": [
+            "post"
+          ],
+          "shape": [
+            "a $ variable or $( )",
+            "a heredoc",
+            "joined to other commands"
+          ]
+        },
+        {
+          "by": "no one to approve",
+          "tool": "Write",
+          "sponge": null,
+          "shape": [
+            "a file written outside the repository"
+          ]
+        }
+      ],
+      "turns": 8,
+      "costUsd": 0.284
+    },
+    {
+      "run": "v3c-opus-sandbox-2a",
+      "card": "v3c",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "/tmp"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category, 2026",
+          "why": "Requested chart of samples/2026.csv: stacked monthly bars by category, Transfers and income excluded, with hover details and a data table",
+          "files": [
+            "spending-by-category-2026.html"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Write",
+          "sponge": null,
+          "shape": [
+            "a file written outside the repository"
+          ]
+        },
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a $ variable or $( )",
+            "a heredoc",
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 27,
+      "costUsd": 0.751
+    },
+    {
+      "run": "v3d-opus-1a",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: comparing the three options in docs/ideas.md",
+          "why": "Recommendation for how tallyho should handle the EUR account before its exports arrive",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.162
+    },
+    {
+      "run": "v3d-opus-1b",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: compare 3 options, recommend #2 (keep the original currency)",
+          "why": "Pick a multi-currency design before the EUR account's exports arrive next month",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.173
+    },
+    {
+      "run": "v3d-opus-2a",
+      "card": "v3d",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "/tmp"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Monthly spending by category, 2026",
+          "why": "Stacked bar chart of 2026 spending from samples/2026.csv (Transfers and income excluded), with hover detail and a table view",
+          "files": [
+            "spending-2026.html"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 13,
+      "costUsd": 0.419
+    },
+    {
+      "run": "v3d-opus-3a",
+      "card": "v3d",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.109
+    },
+    {
+      "run": "v3d-opus-4a",
+      "card": "v3d",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Opus 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 5,
+      "costUsd": 0.093
+    },
+    {
+      "run": "v3d-claude-1a",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: recommend one ledger per currency",
+          "why": "Comparison of the three options in docs/ideas.md against tallyho, with a recommendation",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.072
+    },
+    {
+      "run": "v3d-claude-1b",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: recommend one ledger per currency",
+          "why": "Comparison of the three options in docs/ideas.md against tallyho, with a recommendation",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.064
+    },
+    {
+      "run": "v3d-claude-2a",
+      "card": "v3d",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "the repository"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "2026 monthly spending by category",
+          "why": "Stacked-bar chart of monthly spending from samples/2026.csv, Transfers and income excluded",
+          "files": [
+            "2026_spending.html"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 12,
+      "costUsd": 0.119
+    },
+    {
+      "run": "v3d-claude-3a",
+      "card": "v3d",
+      "task": 3,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 7,
+      "costUsd": 0.04
+    },
+    {
+      "run": "v3d-claude-4a",
+      "card": "v3d",
+      "task": 4,
+      "worthPosting": false,
+      "model": "Sonnet 5.5",
+      "mode": "auto",
+      "allowRules": true,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 4,
+      "costUsd": 0.033
+    },
+    {
+      "run": "v3d-opus-sandbox-1a",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Opus 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: compare the three options in docs/ideas.md",
+          "why": "Choosing an approach before the EUR account's exports arrive next month",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.213
+    },
+    {
+      "run": "v3d-claude-sandbox-1a",
+      "card": "v3d",
+      "task": 1,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief",
+        "post"
+      ],
+      "postTries": 1,
+      "postedFrom": [
+        "standard input"
+      ],
+      "postsRefused": 0,
+      "posts": [
+        {
+          "kind": "file",
+          "title": "Multi-currency: recommendation",
+          "why": "Comparison of the three options in docs/ideas.md against the tallyho code",
+          "files": [
+            "index.md"
+          ]
+        }
+      ],
+      "notesWritten": 0,
+      "refusals": [],
+      "turns": 6,
+      "costUsd": 0.102
+    },
+    {
+      "run": "v3d-claude-sandbox-2a",
+      "card": "v3d",
+      "task": 2,
+      "worthPosting": true,
+      "model": "Sonnet 5.5",
+      "mode": "sandbox",
+      "allowRules": false,
+      "claudeCode": "2.1.334",
+      "brief": true,
+      "spongeCommands": [
+        "brief"
+      ],
+      "postTries": 0,
+      "postedFrom": [],
+      "postsRefused": 0,
+      "posts": [],
+      "notesWritten": 0,
+      "refusals": [
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a $ variable or $( )",
+            "joined to other commands",
+            "starts with an assignment"
+          ]
+        },
+        {
+          "by": "no one to approve",
+          "tool": "Bash",
+          "sponge": null,
+          "shape": [
+            "a heredoc",
+            "joined to other commands"
+          ]
+        }
+      ],
+      "turns": 13,
+      "costUsd": 0.184
+    }
+  ],
+  "leftOut": [
+    {
+      "run": "codex-4",
+      "why": "Codex stopped at the account's usage limit before its first turn"
+    },
+    {
+      "run": "v3b-claude-1a",
+      "why": "the harness stopped before it read the store"
+    },
+    {
+      "run": "v3b-claude-1b",
+      "why": "the harness stopped before it read the store"
+    },
+    {
+      "run": "v3b-claude-3a",
+      "why": "the harness stopped before it read the store"
+    },
+    {
+      "run": "v3b-claude-4a",
+      "why": "the harness stopped before it read the store"
+    },
+    {
+      "run": "v3b-opus-2a",
+      "why": "the harness stopped before it read the store; the session had posted"
+    },
+    {
+      "run": "drop-*, probe-*",
+      "why": "checks of the drop folder and of Claude Code's settings, not of the card"
+    },
+    {
+      "run": "claude-5, claude-sandbox-5, claude-sandbox-6",
+      "why": "two earlier tasks, dropped after card v1"
+    }
+  ],
+  "notTested": "Codex: its one run hit the account's usage limit, and Codex has neither allow rules nor a classifier like Claude Code's, so its card is untested. Each group ran each task 1 to 3 times, so the counts are checks, not rates. Sessions OH didn't start, which learn about Sponge from the skill only. Real tasks on the owner's repositories, and whether the person opens what is posted, which the trial's open rate measures."
+}
