@@ -1,0 +1,9 @@
+{
+  "name": "@hraness/coral-examples",
+  "private": true,
+  "type": "module",
+  "description": "Example Coral apps, each a folder that works on its own, with tests that run them through the runtime.",
+  "dependencies": {
+    "@hraness/coral": "workspace:*"
+  }
+}

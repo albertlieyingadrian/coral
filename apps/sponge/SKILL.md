@@ -1,6 +1,6 @@
 ---
 name: oh-sponge
-description: Sponge, where the sessions on this Mac leave things for the person and for each other, through the `oh-sponge` command. Use it to show the person a result that is better seen than read or that they will want again (a report, plan, comparison, diagram, chart, long table, screenshots, or a page you are serving) with `oh-sponge post`; to read what other sessions left for a repository before unfamiliar work there (`oh-sponge brief`); to leave a fact for later sessions (`oh-sponge note`); and when the person asks to save a link or for something a person or agent sent or opened in an earlier session ("the article I sent you last week", "what did we read about WAL checkpoints"). It is not the separate `sponge` command, which holds contacts, messages and mail.
+description: Sponge, where the sessions on this Mac leave things for the person and for each other, through the `oh-sponge` command. Use it to show the person a result that is better seen than read or that they will want again (a report, plan, comparison, diagram, chart, long table, screenshots, or a page you are serving) with `oh-sponge post`; to make a small app the person keeps coming back to, such as a checklist, tracker or dashboard (`oh-sponge app`); to read what other sessions left for a repository before unfamiliar work there (`oh-sponge brief`); to leave a fact for later sessions (`oh-sponge note`); and when the person asks to save a link or for something a person or agent sent or opened in an earlier session ("the article I sent you last week", "what did we read about WAL checkpoints"). It is not the separate `sponge` command, which holds contacts, messages and mail.
 ---
 
 # oh-sponge
@@ -77,6 +77,19 @@ oh-sponge close pricing     # close that tab when the person is done with it
 ```
 
 `open` takes a post's name or the id `oh-sponge posts` prints, and shows its newest version. Like `--open`, use it only when the person asked to see something, such as "show me the report again". OH shows it at once only when the person is looking at your session; otherwise it waits under For you. Close a tab you opened once the person no longer needs it, for example after they chose one of the options it showed. The post stays in Sponge either way.
+
+## Make a tool the person comes back to
+
+When the person will return to something, such as a checklist, a tracker, a queue or a dashboard over their data, make an app rather than posting a new page each time. An app is a folder in `~/.local/share/oh/apps` with a page and, when it keeps anything, a server with a SQLite store of its own. OH shows it as a tab. The person uses the page, you read and change the same data with `oh-sponge app call`, and the page follows along.
+
+```sh
+oh-sponge app list                            # the person's apps: change one that fits before making another
+oh-sponge app guide                           # how to write one; read it before you start
+oh-sponge app new reading-queue --name "Reading queue"
+oh-sponge app check reading-queue             # after every change
+oh-sponge app call reading-queue GET items    # read or change its data, as the person
+oh-sponge app logs reading-queue              # when the person says it misbehaves
+```
 
 ## Leave a note for later sessions
 
@@ -156,6 +169,7 @@ Run these commands as usual, without asking for approval first. Where your sessi
 
 - `brief`, `search`, `recent`, `posts`, `show` and `copy` still read it. `search` and `recent` say so when they could not read other sessions' newest lines first.
 - `post`, `note`, `add`, `archive`, `unarchive`, `rename`, `pin`, `unpin`, `open`, `close` and `feedback` answer `Handed in`. Sponge applies them the next time it runs outside the sandbox, within a second while OH is open, so what you just posted may not be listed yet.
+- `app call` can read an app's data, and its writes fail.
 - When a command says nothing was recorded, ask the person to let you run that one command outside the sandbox.
 
 ## What is kept

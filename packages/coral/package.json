@@ -10,7 +10,9 @@
     "./hlc": "./src/hlc.ts",
     "./serve": "./src/serve.ts",
     "./ui": "./ui/index.tsx",
-    "./ui/tokens.css": "./ui/tokens.css"
+    "./ui/tokens.css": "./ui/tokens.css",
+    "./app": "./src/app/index.ts",
+    "./page": "./src/app/browser/page.ts"
   },
   "peerDependencies": {
     "react": "19.3.1",

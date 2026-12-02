@@ -79,6 +79,27 @@ export interface Served {
   stop(): void;
 }
 
+/**
+ * Whether a request to a server on `port` whose pages live under `prefix` may go on: null when it
+ * may, else the status to refuse it with. The Host must name this server, the path must start with
+ * the secret prefix, and a request from a page must come from this server's own origin. A call that
+ * changes something must say its origin; with `jsonBodies` its body must also be JSON.
+ */
+export function refusal(request: Request, url: URL, port: number, prefix: string, options: { jsonBodies?: boolean } = {}): 403 | 404 | null {
+  const host = request.headers.get("host") ?? "";
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return 403;
+  if (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) return 404;
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`) return 403;
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") return 403;
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    if (origin === null) return 403;
+    if (options.jsonBodies && !(request.headers.get("content-type") ?? "").startsWith("application/json")) return 403;
+  }
+  return null;
+}
+
 export function serveLocal(app: LocalApp, options: ServeOptions = {}): Served {
   const secret = options.secret ?? randomBytes(16).toString("hex");
   const csp = options.csp ?? DEFAULT_CSP;
@@ -92,19 +113,9 @@ export function serveLocal(app: LocalApp, options: ServeOptions = {}): Served {
     idleTimeout: options.idleTimeout ?? 10,
     async fetch(request, server) {
       const url = new URL(request.url);
-      const host = request.headers.get("host") ?? "";
-      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return deny(403);
-      if (url.pathname !== prefix && !url.pathname.startsWith(prefix + "/")) return deny(404);
+      const refused = refusal(request, url, port, prefix, { jsonBodies: true });
+      if (refused) return deny(refused);
       const path = url.pathname.slice(prefix.length) || "/";
-      const origin = request.headers.get("origin");
-      const own = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
-      if (origin !== null && !own.includes(origin)) return deny(403);
-      const site = request.headers.get("sec-fetch-site");
-      if (site && site !== "same-origin" && site !== "none") return deny(403);
-      if (request.method !== "GET" && request.method !== "HEAD") {
-        if (origin === null) return deny(403);
-        if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return deny(403);
-      }
       if (path.startsWith("/api/")) {
         const response = await app.api(request, path, url, { keepOpen: () => server.timeout(request, 0) });
         if (!response) return deny(404);

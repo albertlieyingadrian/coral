@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import type { AppRuntime } from "./app-commands.ts";
 import { loadConfig } from "./config.ts";
 import { SEARCH_ID, TRIAL, formatReport, getSearch, localMidnight, newSearchId, recordSearch, report, type Verdict, type Who } from "./feedback.ts";
 import { ago, when } from "./format.ts";
@@ -75,6 +76,10 @@ Say how a search went. Every search and recent prints an id such as s7k2m9p:
       add to either: --noise N,…  results that should not have come up;  --note TEXT
   oh-sponge feedback --note TEXT   Anything else about Sponge
   oh-sponge report              How the trial is going: finds, misses, store size   [--since 7d] [--json]
+
+Apps: small tools you make for the person, kept as folders that OH shows as tabs, each with a
+page and a store of its own. \`oh-sponge app guide\` says how to make one; \`oh-sponge app help\`
+lists the commands.
 
 Filters for search and recent:
   --by human|agent|automation  Only links a person / an agent / an automation sent, saved or opened
@@ -240,6 +245,25 @@ async function freshen(store: LinksStore, budgetMs: number, quiet: boolean): Pro
     console.error(`(${r.remaining} transcripts not read yet${first ? "; this is the first run" : ""}. Run \`oh-sponge index\` once to read them all.)`);
 }
 
+/** Apply a record here, or hand it in when this session may not write the store. Null means handed in. */
+function commitWith(access: Access, record: SpongeRecord, files: GatheredFile[] = []): Applied | null {
+  if (access.writable && access.store) {
+    const data = new Map(files.map((f) => [f.path, f.data]));
+    return applyRecord(access.store, record, false, (f) => {
+      const bytes = data.get(f.path);
+      if (!bytes) throw new PostError(`${f.path} is missing.`);
+      return bytes;
+    });
+  }
+  try {
+    putRecord(access.folders, record.id, record, files.map((f) => ({ path: f.path, data: f.data })));
+  } catch (error) {
+    if (!(error instanceof DropUnavailableError)) throw error;
+    throw new NowhereToWriteError();
+  }
+  return null;
+}
+
 type Values = Record<string, string | boolean | undefined>;
 
 async function run(access: Access, command: string, rest: string[], values: Values, options: { assets?: Assets }): Promise<number> {
@@ -261,24 +285,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     const c = caller();
     return newEnvelope(c.by, c.session, process.cwd());
   };
-  /** Apply a record here, or hand it in when this session may not write the store. Null means handed in. */
-  const commit = (record: SpongeRecord, files: GatheredFile[] = []): Applied | null => {
-    if (access.writable && access.store) {
-      const data = new Map(files.map((f) => [f.path, f.data]));
-      return applyRecord(access.store, record, false, (f) => {
-        const bytes = data.get(f.path);
-        if (!bytes) throw new PostError(`${f.path} is missing.`);
-        return bytes;
-      });
-    }
-    try {
-      putRecord(access.folders, record.id, record, files.map((f) => ({ path: f.path, data: f.data })));
-    } catch (error) {
-      if (!(error instanceof DropUnavailableError)) throw error;
-      throw new NowhereToWriteError();
-    }
-    return null;
-  };
+  const commit = (record: SpongeRecord, files: GatheredFile[] = []): Applied | null => commitWith(access, record, files);
 
   // What sandboxed sessions handed in since Sponge last ran where it may write.
   if (access.writable && access.store) {
@@ -606,7 +613,29 @@ async function run(access: Access, command: string, rest: string[], values: Valu
   }
 }
 
-export async function main(argv = process.argv.slice(2), options: { assets?: Assets } = {}): Promise<number> {
+export async function main(argv = process.argv.slice(2), options: { assets?: Assets; appRuntime?: AppRuntime } = {}): Promise<number> {
+  // `oh-sponge app …` has options of its own, and opens Sponge's store only when an app posts. Its
+  // runtime loads only for it, so search, recent and the rest start as fast as before.
+  const first = argv.findIndex((a) => !a.startsWith("-"));
+  if (first >= 0 && argv[first] === "app") {
+    try {
+      const { appCommand } = await import("./app-commands.ts");
+      return await appCommand([...argv.slice(0, first), ...argv.slice(first + 1)], {
+        env: process.env,
+        cwd: process.cwd(),
+        runtime: options.appRuntime,
+        who: caller(),
+        owner: () => loadConfig().owner,
+        commit: async (record, files) => withAccess(openAccess, async (access) => commitWith(access, record, files)),
+        readStdin,
+        print: (text) => console.log(text),
+        warn: (text) => console.error(text),
+      });
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+  }
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,

@@ -27,6 +27,7 @@
     "packages/*/test",
     "scripts",
     "packages/*/ui",
-    "types"
+    "types",
+    "examples"
   ]
 }

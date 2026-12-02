@@ -1,0 +1,6 @@
+{
+  "name": "Checklist",
+  "icon": "checklist",
+  "api": 1,
+  "description": "Steps to finish, ticked by you or by an agent, with who ticked each one."
+}

@@ -1,6 +1,6 @@
 # Coral
 
-Coral is a small library for apps that run on your own Mac and keep their data there. It gives a Bun program a SQLite store that copies itself before each schema upgrade, a web server that only this Mac can reach, and a dark React UI kit.
+Coral is a small library for apps that run on your own Mac and keep their data there. It gives a Bun program a SQLite store that copies itself before each schema upgrade, a web server that only this Mac can reach, a dark React UI kit, and a runtime for small apps that agents write for the person.
 
 Sponge is the first app built on it. It is where the Claude Code and Codex sessions on a Mac leave things for the person and for each other: pages and files an agent made for the person, notes one session leaves for the next, and one memory of every link people and agents sent, opened and saved, with who, when and what was said around each one. Agents use it through the `oh-sponge` command, and people read it as a page that it serves on the Mac.
 
@@ -54,6 +54,20 @@ oh-sponge brief
 
 Posts and notes are records like everything else in the store: a post is never changed after it is written, and what someone does to it (opened, archived, pinned, renamed) is recorded beside it.
 
+## Apps
+
+An app is a small tool an agent makes for the person, such as a checklist, a tracker or a dashboard over their data: a folder with a page and, when it keeps anything, a server with a SQLite store of its own. The person uses the page, and agents read and change the same data from the command line, so the page updates while an agent works.
+
+```sh
+oh-sponge app new reading-queue --name "Reading queue"
+oh-sponge app call reading-queue POST items '{"text":"The WAL paper"}'
+oh-sponge app serve reading-queue
+```
+
+- Apps live in `~/.local/share/oh/apps`, one folder each, and their data in `~/.local/share/oh/apps-data`, apart from the code. A copy of a folder is a new app.
+- `oh-sponge` runs every app, with no install and no build step. A server imports only `bun:` and `node:` modules and its own files, and a page gets React, OH's look and Coral's page helpers from the runtime.
+- `oh-sponge app guide` prints [the guide](apps/sponge/APPS.md) agents write apps from, and [examples/checklist](examples/checklist) is a whole app with its test.
+
 ## In a sandbox
 
 An agent's sandbox often lets a session read your files and write only in its working folder and the temporary folders. Sponge works there too:
@@ -81,6 +95,8 @@ An agent's sandbox often lets a session read your files and write only in its wo
 - `@hraness/coral/hlc`: hybrid logical clocks
 - `@hraness/coral/serve`: `serveLocal`, a Bun server that answers only on 127.0.0.1 under a secret path, checks `Host`, `Origin` and `Sec-Fetch-Site`, accepts only JSON writes and sends a strict content security policy
 - `@hraness/coral/ui` and `@hraness/coral/ui/tokens.css`: dark design tokens and a few React parts
+- `@hraness/coral/app`: the app runtime, which reads an app's folder, runs its server on a thread of its own, builds its page, and calls and checks it
+- `@hraness/coral/page`: what an app's page imports to call its server and stay current
 
 It isn't published to npm. Use it as a workspace package, as `apps/sponge` does.
 

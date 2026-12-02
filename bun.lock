@@ -23,6 +23,12 @@
         "react-dom": "19.3.1",
       },
     },
+    "examples": {
+      "name": "@hraness/coral-examples",
+      "dependencies": {
+        "@hraness/coral": "workspace:*",
+      },
+    },
     "packages/coral": {
       "name": "@hraness/coral",
       "version": "0.1.0",
@@ -34,6 +40,8 @@
   },
   "packages": {
     "@hraness/coral": ["@hraness/coral@workspace:packages/coral"],
+
+    "@hraness/coral-examples": ["@hraness/coral-examples@workspace:examples"],
 
     "@hraness/oh-sponge": ["@hraness/oh-sponge@workspace:apps/sponge"],
 

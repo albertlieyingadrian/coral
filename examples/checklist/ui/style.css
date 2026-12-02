@@ -1,0 +1,15 @@
+/* OH's look comes first: its dark colours and fonts are variables such as var(--text),
+   var(--muted), var(--accent), var(--panel), var(--line) and var(--radius). */
+main { max-width: 640px; margin: 0 auto; padding: 28px 20px; }
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+header .c-button { margin-left: auto; }
+h1 { font-size: 18px; margin: 0; }
+.count { color: var(--muted); font-size: 13px; }
+form input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); font: inherit; }
+ul { list-style: none; padding: 0; margin: 16px 0; }
+li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+li label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+li.done label span { color: var(--muted); text-decoration: line-through; }
+.note { color: var(--muted); }
+.error { color: var(--danger); }
+code { font-family: var(--mono); font-size: 12px; }

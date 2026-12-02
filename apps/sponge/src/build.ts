@@ -6,13 +6,20 @@
  *   bun src/build.ts --compile OUT      the page, then OUT: a single oh-sponge for this Mac
  *                                       [--target bun-darwin-arm64] [--revision abc1234]
  *
- * A compiled oh-sponge needs nothing else installed: no Bun, no node_modules, no source.
+ * A compiled oh-sponge needs nothing else installed: no Bun, no node_modules, no source. It also
+ * carries what Coral apps need: the modules their pages import (React, the UI kit, the page
+ * helpers) and the worker that runs their servers.
  */
+import { buildRuntimeModules } from "@hraness/coral/app";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const ROOT = join(import.meta.dir, "..");
+/** The worker that runs app servers, compiled in as a second entry point. */
+const WORKER = join(ROOT, "..", "..", "packages", "coral", "src", "app", "worker.ts");
+/** Where the program finds it: its path from the folder both entry points share, the repository's root. */
+export const COMPILED_WORKER = "./packages/coral/src/app/worker.ts";
 
 export async function buildUi(out = join(ROOT, "dist")): Promise<string> {
   mkdirSync(out, { recursive: true });
@@ -57,13 +64,15 @@ export function revision(): string {
 }
 
 /**
- * Compile oh-sponge. The built page goes into a generated entry point (dist/bin.ts) as base64, so
- * the program serves it from memory; nothing in src/ imports a generated file.
+ * Compile oh-sponge. The built page goes into a generated entry point (dist/bin.ts) as base64, and
+ * the app pages' modules as text, so the program serves both from memory; nothing in src/ imports
+ * a generated file.
  */
 export async function compile(outfile: string, options: { target?: string; revision?: string } = {}): Promise<{ outfile: string; revision: string; bytes: number }> {
   const dist = await buildUi();
   const files = readdirSync(dist).filter((f) => /\.(html|js|css|svg|png|woff2)$/.test(f));
   const embedded = Object.fromEntries(files.map((f) => [f, readFileSync(join(dist, f)).toString("base64")]));
+  const modules = await buildRuntimeModules();
   const entry = join(dist, "bin.ts");
   writeFileSync(
     entry,
@@ -71,14 +80,15 @@ export async function compile(outfile: string, options: { target?: string; revis
 import { main } from "../src/cli.ts";
 const EMBEDDED: Record<string, string> = ${JSON.stringify(embedded)};
 const assets = Object.fromEntries(Object.entries(EMBEDDED).map(([name, data]) => [name, new Uint8Array(Buffer.from(data, "base64"))]));
-process.exit(await main(process.argv.slice(2), { assets }));
+const MODULES: Record<string, string> = ${JSON.stringify(modules)};
+process.exit(await main(process.argv.slice(2), { assets, appRuntime: { modules: MODULES, worker: ${JSON.stringify(COMPILED_WORKER)} } }));
 `,
   );
   const rev = options.revision ?? revision();
   const target = options.target ?? `bun-${process.platform}-${process.arch}`;
   const out = resolve(outfile);
   const r = Bun.spawnSync(
-    [process.execPath, "build", "--compile", "--minify", `--target=${target}`, "--define", `SPONGE_REVISION=${JSON.stringify(rev)}`, entry, "--outfile", out],
+    [process.execPath, "build", "--compile", "--minify", `--target=${target}`, "--define", `SPONGE_REVISION=${JSON.stringify(rev)}`, entry, WORKER, "--outfile", out],
     { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
   );
   if (r.exitCode !== 0) throw new Error(`bun build --compile failed:\n${r.stderr.toString()}${r.stdout.toString()}`);

@@ -204,29 +204,32 @@ Checked in Chrome for Testing 157 on a made-up store: a posted page read its own
 
 ```
 board/
-  coral.json    { "id": "board", "name": "Board", "icon": "square.grid.2x2", "api": 1 }
+  coral.json    { "name": "Board", "icon": "square.grid.2x2", "api": 1 }
   server.ts     export default (coral) => ({ api(request, path) { … } })    (optional)
   index.html    or ui/main.tsx
 ```
 
 - **One runtime runs every app.** `oh-sponge` is a Bun runtime with Sponge inside it. Measured: the same compiled program loads an app's `server.ts` from a folder in 11 to 16 ms, with SQLite, full-text search and a server available, and builds a React page from its source in 4 ms. A second app adds its own files to the download and no second runtime.
-- **The app receives Coral as an argument:** a private store (one SQLite file per app, with the same upgrade rules), `serve`, the clock, the caller's identity, and `post` to put something in Sponge. An app imports nothing from disk that it did not bring.
-- **Each running app is its own process**, started when its tab opens and stopped when the tab gives its web view back. A broken app shows its error in its own tab.
-- **Editing is live.** The runtime watches a running app's folder. A changed page reloads its tab, and a changed `server.ts` restarts the app's process. An agent edits files and the person sees the result.
+- **The app receives Coral as an argument:** a private store (one SQLite file per app, with the same upgrade rules), the clock, `changed` to tell open pages, Markdown made safe, `post` to put something in Sponge, and with each call the caller's identity. The folder's name is the app's id, so `coral.json` holds no id.
+- **An app is whole in its folder.** A server imports `bun:` and `node:` modules, files in its own folder, and only types from Coral. A page imports React and Coral's page modules, which the runtime serves, and files in its folder. Nothing comes from npm, not even a package installed in a folder above the app, so a copy of the folder works anywhere. The runtime reads a server's imports before any of its code runs, and `check` names the file, line and column of an import that breaks the rule. An import whose name is worked out as the code runs can't be read ahead; it fails then, still without reaching npm, which a test of the release build checks against a stand-in registry.
+- **`post`** puts something in front of the person, credited to whoever made the call that posted it: the person in the page, or the agent behind `oh-sponge app call`, or the app itself outside a call. A `name` keeps one post current. Markdown and HTML become the post's `index.md` or `index.html` and pass the same credential check as `oh-sponge post`, whose refusal names the line. Each running app may make 10 new posts and 60 updates an hour. The count lives in the app's process: OH's long-running copy holds it, and each one-off `app call` starts fresh, like `oh-sponge post` itself.
+- **Each running app is its own process**, started when its tab opens and stopped when the tab gives its web view back. Inside it, the server runs on a thread of its own with a small heap. A call that holds that thread over 10 seconds is answered with an error and the server starts again, while the page still loads and says what happened. A broken app shows its error in its own tab.
+- **Editing is live.** The runtime watches a running app's folder. A changed page reloads its tab, and a changed `server.ts` restarts the server. An agent edits files and the person sees the result. It also watches the app's data folder, so a write from another program, such as an agent's `oh-sponge app call`, reaches open pages too.
+- **Logs.** What a server prints, and errors from the server, the page's build and the page as it ran, go to a log beside the app's data. `oh-sponge app logs` reads it, with each error's stack, and `app call` prints the server's lines as they come.
 - **Pages** get the tokens, the React parts, React itself and the Markdown renderer from the runtime at fixed addresses, so a page can be one HTML file.
 - **Search across apps is Sponge.** An app makes its things findable by posting them, and the panel's search box and `oh-sponge search` stay the one place to look.
 - **Versions.** `api` in `coral.json` is the contract's number. The runtime refuses an app that asks for a newer one and keeps serving older ones.
 
 Apps live in `~/.local/share/oh/apps/`, one folder each, which agents can read and edit. A copy of a folder is a new app.
 
-The first step ships the contract and the runtime path, with Sponge and one example app under test in this repository. The app list and app tabs follow once posts are in use.
+The contract and the runtime are in this repository, with [examples/checklist](../../examples/checklist) as the example app under test. Its test shows how an app author tests one, including an upgrade from a store its first version made. `oh-sponge app guide` prints the guide agents write apps from ([APPS.md](../../apps/sponge/APPS.md)). Oh.app's app list and tabs come in phase 4.
 
 ## Security
 
 - **Three origins.** Sponge's page, posted files and local pages load from different ports, and the API checks Host, Origin and `Sec-Fetch-Site` as before. A posted file cannot call Sponge's API.
 - **Posted files run without network.** Their responses carry a policy that allows only their own files, and Markdown renders with scripts off. The file viewer above has the details.
 - **The drop folder is untrusted input.** Records are size-limited, checked and scrubbed on the way in. A malformed record is dropped and counted, and `oh-sponge stats` shows the count with the last reason. Only real files and folders that the person owns are read, never a link or a named pipe, and at most 5,000 records wait: the newest beyond that are removed unread.
-- **An app is a program.** Its `server.ts` runs with the person's permissions, like any script an agent writes. Apps come only from the apps folder, and nothing downloads one. An app's page reaches only its own server.
+- **An app is a program.** Its `server.ts` runs with the person's permissions, like any script an agent writes. Apps come only from the apps folder, and nothing downloads one. An app's page reaches only its own server. The import rule keeps an app whole and copyable; it is not a sandbox, and a server can still read and write what the person can.
 - **Notes are data** (above).
 - **Nothing leaves the Mac:** no title fetching, no telemetry, no sync.
 - **The store's folder stays private** (0700), and a symlinked store is refused, as before.
@@ -244,6 +247,9 @@ The first step ships the contract and the runtime path, with Sponge and one exam
 | `brief` | under 100 ms on a 60 MB store | a test |
 | For you | under 100 ms on a 160 MB store (27 ms) | a test |
 | the store | rows under 60 MB, files under 500 MB | `report` |
+| an app's tab opens | its page shows within 300 ms (its data arrives 55 ms into a cold load, 8 to 14 ms warm) | the browser's own timings, on the release build |
+| `oh-sponge app call` | under 200 ms (95 to 148 ms) | measured on the release build |
+| an app is open | under 150 MB at its peak (90 to 94 MB over 200 writes in a row), under 80 MB once settled (46 MB), and no timers of its own between calls | measured on the example, on the release build |
 
 For you is three queries, and each reads only covering indexes. Keeps coming up has an index of its own, over agents' sends outside subagents.
 

@@ -10,8 +10,9 @@
 
 ## Layout
 
-- `packages/coral`: the library (`sqlite`, `drop`, `hlc`, `serve`, `ui`).
-- `apps/sponge`: Sponge, its `oh-sponge` command, its reading-list page (`ui/`) and its agent skill (`SKILL.md`).
+- `packages/coral`: the library (`sqlite`, `drop`, `hlc`, `serve`, `ui`) and the app runtime (`app`, and `page` for an app's page).
+- `apps/sponge`: Sponge, its `oh-sponge` command, its reading-list page (`ui/`), its agent skill (`SKILL.md`) and the apps guide (`APPS.md`).
+- `examples`: example apps, each a folder that works on its own, with a test beside it.
 - `scripts`: made-up transcripts for demos and evals, the evals, and `mine.ts`, which counts what a real history holds.
 
 ## Checks
@@ -23,6 +24,7 @@
 - Sponge's store holds sentences from a person's sessions. Tests, demos and evals use made-up transcripts and stores only: set `OH_SPONGE_TRANSCRIPTS`, `OH_SPONGE_DB` and `OH_SPONGE_CONFIG`, and `OH_SPONGE_DROP` when a test hands records in from a sandbox. `scripts/demo-transcripts.ts` writes the transcripts.
 - Never open a person's real store with unreleased code: opening a store can upgrade its schema and prune it. Evals take `--db` with a copy.
 - `search` and `recent` record each search, so never run them on a real store to test something.
+- App tests use apps and data folders of their own (`OH_APPS` and `OH_APPS_DATA`, or the runtime's options), never `~/.local/share/oh/apps` or `apps-data`.
 - Evidence from a real history holds counts and rates only: no addresses, titles, host names, session names or message text.
 
 ## Names
