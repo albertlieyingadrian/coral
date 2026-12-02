@@ -532,4 +532,24 @@ describe("an ask to show a post or close its tab", () => {
     for (const bad of [{ thread: "coverage" }, { thread: 7 }, { thread: "0123456789abcdef", ohSession: "x".repeat(201) }, { kind: "close" }])
       expect(() => parseRecord({ ...base, ...bad }, now)).toThrow(BadRecordError);
   });
+
+  test("panel records require their issuing session and the target appropriate to the action", () => {
+    const { store, folder, folders } = fresh();
+    const thread = link(store);
+    const base = { ...envelope(), kind: "panel", action: "focus", ohSession: "oh-4" };
+    for (const invalid of [
+      { ohSession: undefined }, { ohSession: " " }, { ohSession: "x".repeat(201) }, { action: "unknown" },
+      { action: "open" }, { action: "close" }, { action: "hide", thread }, { action: "show", thread }, { thread: "abcd" },
+    ]) expect(() => parseRecord({ ...base, ...invalid })).toThrow(BadRecordError);
+    hand(folder, base);
+    hand(folder, { ...base, ...envelope(), thread });
+    hand(folder, { ...base, ...envelope(), thread: link(store, "note") });
+    hand(folder, { ...base, ...envelope(), thread: "0123456789abcdef" });
+    expect(takeIn(store, folders)).toEqual({ taken: 2, refused: 2, left: 0 });
+    const controls = store.db.query("SELECT post, oh_session FROM uses WHERE what = 'panel-focus' ORDER BY post").all();
+    expect(controls).toEqual([{ post: null, oh_session: "oh-4" }, { post: thread, oh_session: "oh-4" }]);
+    hand(folder, base);
+    takeIn(store, folders);
+    expect(store.posts.stats().uses).toBe(2);
+  });
 });

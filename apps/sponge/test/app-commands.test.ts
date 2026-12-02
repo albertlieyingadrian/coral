@@ -280,7 +280,7 @@ describe("coral.post", () => {
     await expect(post({ title: "", markdown: "x" }, as)).rejects.toThrow("coral.post: ");
 
     const link = (await post({ title: "The WAL paper", url: "https://example.com/wal" }, as)) as Posted;
-    expect(link.handedIn).toBe(false);
+    expect(link).toMatchObject({ handedIn: false, thread: link.id, link: `oh-computer://sponge/post/${link.id}`, markdown: `[The WAL paper](oh-computer://sponge/post/${link.id})` });
     expect(w.committed.at(-1)!.record).toMatchObject({ post: { kind: "link", url: "https://example.com/wal" } });
   });
 

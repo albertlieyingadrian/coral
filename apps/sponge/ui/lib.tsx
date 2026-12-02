@@ -8,6 +8,8 @@ export type Tab = "foryou" | "posts" | "notes" | "links";
 export type Post = PostView & {
   who: string;
   new?: boolean;
+  /** The stable OH link to this post, including when its viewer address changes. */
+  link: string | null;
   /** Where a file post opens, from Sponge's file viewer; null when its files are not here. */
   view: string | null;
   /** Where its files are, for a link to each one. */
@@ -201,15 +203,15 @@ export function openLink(url: string) {
 
 type PanelHost = { postMessage(message: unknown): void };
 
-/** OH's panel, when the page runs in it. It shows page and file posts in a tab of their own. */
+/** The native bridge when this page runs in OH's panel. */
 function panelHost(): PanelHost | undefined {
-  return (window as { webkit?: { messageHandlers?: { sponge?: PanelHost } } }).webkit?.messageHandlers?.sponge;
+  return (globalThis.window as { webkit?: { messageHandlers?: { sponge?: PanelHost } } } | undefined)?.webkit?.messageHandlers?.sponge;
 }
 
 /** Whether opening this post hands it to OH, which shows it in a tab beside the session. */
-export const opensInPanel = (post: Post): boolean => (post.kind === "page" || post.kind === "file") && panelHost() !== undefined;
+export const opensInPanel = (post: Post): boolean => post.kind !== "note" && panelHost() !== undefined;
 
-/** Open a post at `to`: in OH's panel a page or file post opens in a tab, and anything else in a new window. */
+/** Give OH the clicked post and its destination. The standalone library opens it in a new window. */
 export function openPostAt(post: Post, to: string) {
   const host = opensInPanel(post) ? panelHost() : undefined;
   if (host) host.postMessage({ open: { thread: post.thread, kind: post.kind, title: post.title, url: to } });

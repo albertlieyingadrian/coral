@@ -59,7 +59,7 @@ What `coral` holds:
 
 - `coral.store(migrations)`: the app's SQLite store (a `bun:sqlite` Database), made and upgraded the first time it opens. Migrations are numbered from 1 and each runs once. Add new ones at the end and never edit one that has run: the person's data depends on it. Before a migration runs on a store that has data, a copy is kept next to it. `coral.store(migrations, "cache")` opens a second store.
 - `coral.json(value, status?)`: a JSON response.
-- `coral.post({ title, why, url | markdown | html, name, open })`: put something in front of the person in Sponge, under For you, credited to whoever made the call. Give it a `name` to keep one post current instead of adding more. It throws when Sponge refuses: text that looks like a password or key (the message names the line), more than 10 new posts or 60 updates in an hour, or no Sponge on this Mac. Catch it and pass the message on.
+- `coral.post({ title, why, url | markdown | html, name, open })`: put something in front of the person in Sponge, under For you, credited to whoever made the call. The returned `link` opens the post in OH and `markdown` is ready to paste in a reply. Give it a `name` to keep one post current instead of adding more. It throws when Sponge refuses: text that looks like a password or key (the message names the line), more than 10 new posts or 60 updates in an hour, or no Sponge on this Mac. Catch it and pass the message on.
 - `coral.changed()`: tell open pages the data changed. A call that writes tells them by itself; use this after a write made outside a call, such as on a timer.
 - `coral.markdown(text)`: Markdown as HTML that is safe to show.
 - `coral.now()`, and `coral.app`: `id`, `name`, `folder` and `data` (a private folder for files the app keeps).

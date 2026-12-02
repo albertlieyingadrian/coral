@@ -270,7 +270,10 @@ describe("posts and notes from a session that may only read the store", () => {
     const before = footprint(w.storeDir);
 
     const posted = JSON.parse(ok(run(w, ["post", "out", "--title", "Coverage by package", "--why", `auth fell to 61%, key ${SECRETS.anthropic}`, "--as", "coverage", "--json"], "agent")).out);
-    expect(posted).toMatchObject({ posted: "Coverage by package", handedIn: true });
+    expect(posted).toMatchObject({ posted: "Coverage by package", handedIn: true, ref: "coverage", link: `oh-computer://sponge/post/${posted.thread}`, markdown: `[Coverage by package](oh-computer://sponge/post/${posted.thread})` });
+    expect(posted.thread).toMatch(/^n[0-9a-f]{15}$/);
+    w.env.OH_SESSION_ID = "oh-1";
+    expect(JSON.parse(ok(run(w, ["panel", "open", posted.link, "--json"], "agent")).out)).toEqual({ action: "open", ohSession: "oh-1", thread: posted.thread, handedIn: true });
     const noted = ok(run(w, ["note", "The release job reads the site from main when it publishes."], "agent"));
     expect(noted.out).toStartWith("Handed in: a note for work.");
     expect(noted.out).toContain("the next time it runs outside this sandbox");
@@ -279,11 +282,12 @@ describe("posts and notes from a session that may only read the store", () => {
     for (const text of records(w)) for (const secret of [SECRETS.github, SECRETS.anthropic]) expect(text).not.toContain(secret);
 
     unlock(w.storeDir);
-    expect(stats(w).handedIn).toMatchObject({ taken: 2, refused: 0, waiting: 0 });
+    expect(stats(w).handedIn).toMatchObject({ taken: 3, refused: 0, waiting: 0 });
     const kept = join(w.storeDir, "sponge-posts", posted.id);
     expect(readdirSync(kept).sort()).toEqual(["img", "index.html"]);
     for (const f of ["index.html", "img/chart.png"]) expect(readFileSync(join(kept, f))).toEqual(readFileSync(join(out, f)));
     const shown = JSON.parse(ok(run(w, ["show", "coverage", "--json"])).out);
+    expect(shown).toMatchObject({ thread: posted.thread, link: posted.link, markdown: posted.markdown });
     expect(shown).toMatchObject({ title: "Coverage by package", name: "coverage", filesHere: true, folder: kept, shown: { source: "drop", session: "thread-in-sandbox", by: { kind: "agent", app: "codex" } } });
     expect(shown.why).not.toContain(SECRETS.anthropic);
 
@@ -299,7 +303,7 @@ describe("posts and notes from a session that may only read the store", () => {
     unlock(w.storeDir);
     expect(JSON.parse(ok(run(w, ["show", "coverage", "--json"])).out).pinned).toBe(true);
     // The brief and the show from the sandbox count as reads of another session's post.
-    expect(JSON.parse(ok(run(w, ["report", "--json"])).out).posts).toMatchObject({ made: 1, notes: 1, briefs: 1, asked: 1 });
+    expect(JSON.parse(ok(run(w, ["report", "--json"])).out).posts).toMatchObject({ made: 1, notes: 1, briefs: 1, asked: 2 });
   }, LONG);
 
   asUser("refuses a file that holds a credential before anything is handed in", () => {
@@ -405,6 +409,7 @@ describe("in a macOS sandbox, where the files' own modes still allow writing", (
     const before = footprint(w.storeDir);
     const posted = JSON.parse(ok(run(w, ["post", "plan.md", "--title", "Migration plan", "--json"], "agent", [w.storeDir])).out);
     expect(posted.handedIn).toBe(true);
+    expect(posted.link).toBe(`oh-computer://sponge/post/${posted.id}`);
     expect(footprint(w.storeDir)).toEqual(before);
     expect(stats(w)).toMatchObject({ handedIn: { taken: 1, refused: 0, waiting: 0 } });
     expect(readFileSync(join(w.storeDir, "sponge-posts", posted.id, "plan.md"), "utf8")).toBe("# Plan\n\n1. Migrate.\n");

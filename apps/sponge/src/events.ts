@@ -12,6 +12,7 @@
  */
 import { unseenPosts } from "./foryou.ts";
 import type { PostKind, PostView } from "./posts.ts";
+import { isPanelAction, type PanelAction } from "./records.ts";
 import type { LinksStore } from "./store.ts";
 
 export interface Change {
@@ -34,13 +35,7 @@ export interface Attention {
   bySession: Record<string, number>;
 }
 
-/**
- * A session asked OH to show a post (`oh-sponge post --open`, `oh-sponge open`) or to close its
- * tab (`oh-sponge close`). OH decides whether to act: RFC 0002 shows it at once only for the session
- * the person is looking at, or when the panel is already open.
- */
-export interface TabRequest {
-  what: "open" | "close";
+interface TabTarget {
   thread: string;
   /** The version to show: the newest. */
   post: string;
@@ -51,16 +46,22 @@ export interface TabRequest {
    * files. Null when the files are no longer on this Mac.
    */
   url: string | null;
-  /** The OH session that asked. */
-  ohSession: string | null;
+}
+
+/** OH routes panel commands to the issuing session; older open and close requests can lack that identity. */
+export type TabRequest = {
   session: string | null;
   at: string;
-}
+} & (
+  | ({ what: "open" | "close"; ohSession: string | null } & TabTarget)
+  | ({ what: "panel"; action: PanelAction; ohSession: string } & Partial<TabTarget>)
+);
 
 /** A request counts only this soon after it was made, so a late one never pops up. */
 const REQUEST_WITHIN_MS = 120_000;
 
-type UseRow = { what: "open" | "close"; post: string | null; oh_session: string | null; session: string | null; at: string };
+type UseRow = { what: string; post: string | null; oh_session: string | null; session: string | null; at: string };
+const REQUEST_ROWS = "SELECT what, post, oh_session, session, at FROM uses WHERE (what IN ('open', 'close') OR what GLOB 'panel-*')";
 
 export interface EventsOptions {
   /** Where the file viewer serves a post's files (viewer.ts). */
@@ -164,7 +165,7 @@ export class StoreEvents {
   recentRequests(): TabRequest[] {
     const since = new Date(this.store.now().getTime() - REQUEST_WITHIN_MS).toISOString();
     const rows = this.store.db
-      .query("SELECT what, post, oh_session, session, at FROM uses WHERE at >= ? AND rowid <= ? AND what IN ('open', 'close') ORDER BY rowid")
+      .query(`${REQUEST_ROWS} AND at >= ? AND rowid <= ? ORDER BY rowid`)
       .all(since, this.startedThrough) as UseRow[];
     return this.toRequests(rows);
   }
@@ -174,7 +175,7 @@ export class StoreEvents {
     if (lastRow < this.requestedThrough) this.requestedThrough = lastRow;
     if (lastRow === this.requestedThrough) return;
     const rows = this.store.db
-      .query("SELECT what, post, oh_session, session, at FROM uses WHERE rowid > ? AND what IN ('open', 'close') ORDER BY rowid")
+      .query(`${REQUEST_ROWS} AND rowid > ? ORDER BY rowid`)
       .all(this.requestedThrough) as UseRow[];
     this.requestedThrough = lastRow;
     for (const request of this.toRequests(rows)) for (const listener of this.tabListeners) safely(listener, request);
@@ -186,10 +187,18 @@ export class StoreEvents {
     const out: TabRequest[] = [];
     for (const r of rows) {
       if (now - Date.parse(r.at) > REQUEST_WITHIN_MS) continue;
+      const caller = { session: r.session, at: r.at };
+      const action = r.what.startsWith("panel-") ? r.what.slice("panel-".length) : null;
+      if (r.oh_session && !r.post && (action === "show" || action === "hide" || action === "focus")) {
+        out.push({ what: "panel", action, ohSession: r.oh_session, ...caller });
+        continue;
+      }
       const view = r.post ? this.store.posts.view(r.post) : null;
       if (!view || view.kind === "note") continue;
       const url = view.kind === "file" ? (this.options.filesAddress?.(view) ?? null) : view.url;
-      out.push({ what: r.what, thread: view.thread, post: view.id, kind: view.kind, title: view.title, url, ohSession: r.oh_session, session: r.session, at: r.at });
+      const target = { thread: view.thread, post: view.id, kind: view.kind, title: view.title, url };
+      if (r.what === "open" || r.what === "close") out.push({ what: r.what, ohSession: r.oh_session, ...caller, ...target });
+      else if (r.oh_session && isPanelAction(action)) out.push({ what: "panel", action, ohSession: r.oh_session, ...caller, ...target });
     }
     return out;
   }

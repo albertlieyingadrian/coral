@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ago } from "./format.ts";
-import { LIMITS, PostError, addressKind, asFile, checkPost, credentialIn, placeOf, type GatheredFile, type PostKind } from "./posts.ts";
+import { LIMITS, PostError, addressKind, asFile, checkPost, credentialIn, placeOf, postLink, threadOf, type GatheredFile, type PostKind } from "./posts.ts";
 import { newEnvelope, type Applied, type SpongeRecord } from "./records.ts";
 import type { Principal } from "./types.ts";
 import type { Owner } from "./url.ts";
@@ -652,6 +652,7 @@ export function poster(ctx: Pick<AppCommandContext, "owner" | "commit">, folder:
     }
     const applied = await ctx.commit({ ...e, kind: "post", post: checked }, files);
     recent.push({ at: now, named });
-    return { id: e.id, handedIn: !applied };
+    const thread = threadOf(e.id, checked.name, checked.scope);
+    return { id: e.id, handedIn: !applied, thread, ...postLink(thread, checked.title) };
   };
 }

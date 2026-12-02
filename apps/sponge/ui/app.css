@@ -1,3 +1,32 @@
+:root { color-scheme: light dark; --dim: #858b93; }
+
+/* The library follows the Mac's appearance. Coral's shared dark palette supplies the dark colors. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: Canvas;
+    --text: CanvasText;
+    --panel: color-mix(in srgb, CanvasText 3%, Canvas);
+    --raised: color-mix(in srgb, CanvasText 6%, Canvas);
+    --hover: color-mix(in srgb, CanvasText 9%, Canvas);
+    --line: color-mix(in srgb, CanvasText 13%, Canvas);
+    --line-strong: color-mix(in srgb, CanvasText 25%, Canvas);
+    --muted: #454950;
+    --dim: #5f646c;
+    --accent: #0064bd;
+    --accent-soft: rgb(0 100 189 / 0.1);
+    --human: #80540a;
+    --human-soft: rgb(180 118 8 / 0.13);
+    --agent: #3155a0;
+    --agent-soft: rgb(49 85 160 / 0.1);
+    --automation: #586170;
+    --danger: #a92f2a;
+    --focus: 0 0 0 2px rgb(0 100 189 / 0.6);
+  }
+  .c-button.c-button--primary, .tabs .badge { color: white; }
+  .c-button.c-button--primary:hover { background: #0056a5; }
+  .c-avatar { background: hsl(var(--hue, 210) 40% 91%); color: hsl(var(--hue, 210) 43% 31%); }
+}
+
 .app { display: flex; flex-direction: column; height: 100vh; }
 
 .top { padding: 10px 14px 0; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }

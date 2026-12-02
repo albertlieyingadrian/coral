@@ -64,12 +64,12 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
           {dot && <span className="dot" title="New since you last looked" />}
           {to ? (
             <a
-              href={to}
+              href={opensInPanel(post) ? post.link ?? to : to}
               target="_blank"
               rel="noopener noreferrer"
               title={post.url ?? undefined}
               onClick={(e) => {
-                // In OH a page or file post opens in a tab beside the session, not a window.
+                // OH opens the clicked post in a tab beside the session.
                 if (opensInPanel(post)) {
                   e.preventDefault();
                   onOpen(true);

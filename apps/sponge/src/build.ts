@@ -35,12 +35,12 @@ export async function buildUi(out = join(ROOT, "dist")): Promise<string> {
   writeFileSync(
     join(out, "index.html"),
     `<!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <title>Sponge</title>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>

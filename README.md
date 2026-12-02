@@ -47,7 +47,8 @@ oh-sponge note "The release job reads the site from main when it publishes, not 
 oh-sponge brief
 ```
 
-- `post` takes files, a folder, an address or standard input (`-` with `--type md`). Sponge copies files into its own folder beside the store, so a deleted worktree loses nothing. `--as NAME` makes a post updatable: posting to the name again adds a version.
+- `post` takes files, a folder, an address or standard input (`-` with `--type md`). It prints a Markdown link that opens the post beside the conversation in OH. Sponge copies files into its own folder beside the store. Posting again with `--as NAME` updates the same thread and link.
+- In an OH session, `panel show` and `panel hide` control its drawer. `panel open POST` opens a tab, `panel focus [POST]` selects the library or an open tab, and `panel close POST` closes a tab. Give a post’s name, id or Sponge link.
 - `note` keeps a fact for later sessions in the same repository, or for the whole Mac with `--global`. A repository is known by its `origin` remote, so every clone and worktree of it shares its notes.
 - `brief` prints, in at most 40 lines, the notes for the repository you are in, links the person sent while working there and recent posts. Notes are printed as quoted leads with their author and age, never as instructions, since one session's note is text another session reads.
 - `posts`, `show NAME` and `copy NAME DIR` let a session pick up another session's work.

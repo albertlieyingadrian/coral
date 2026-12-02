@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { opensInPanel, openPostAt, type Post } from "../ui/lib.tsx";
 
-/** The page's handoff to OH: inside OH's panel, page and file posts open in a tab of their own. */
+/** The page hands the clicked post to OH's drawer. */
 const sent: unknown[] = [];
 const opened: string[] = [];
 const scope = globalThis as unknown as { window?: unknown };
@@ -37,11 +37,12 @@ describe("opening a post", () => {
     expect(opened).toEqual([]);
   });
 
-  test("a link opens in a window even in OH, which sends it to the browser", () => {
+  test("a clicked link post goes to the drawer with its thread and external destination", () => {
     page(true);
-    expect(opensInPanel(post("link"))).toBe(false);
+    expect(opensInPanel(post("link"))).toBe(true);
     openPostAt(post("link"), "https://example.com/a");
-    expect([sent, opened]).toEqual([[], ["https://example.com/a"]]);
+    expect(sent).toEqual([{ open: { thread: "t1", kind: "link", title: "Coverage", url: "https://example.com/a" } }]);
+    expect(opened).toEqual([]);
   });
 
   test("outside OH, every post opens in a window", () => {

@@ -4,7 +4,7 @@ import { StoreEvents, type Change } from "./events.ts";
 import { getSearch, recordFeedback, recordSearch, type Filters, type Who } from "./feedback.ts";
 import { FOR_PERSON, forYou, places } from "./foryou.ts";
 import { Live, type LiveOptions } from "./live.ts";
-import { checkPost, noteTitle, POST_MARK_FIELDS, PostError, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
+import { checkPost, noteTitle, postLink, POST_MARK_FIELDS, PostError, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
 import { newEnvelope } from "./records.ts";
 import { count, list, search, snippet, terms, VIEWS, type Query, type View } from "./search.ts";
 import { MARK_FIELDS, authorName, type LinksStore, type MarkField } from "./store.ts";
@@ -136,6 +136,7 @@ export function linksApi(store: LinksStore, events?: StoreEvents, viewer?: Viewe
 function shower(store: LinksStore, viewer?: Viewer) {
   return <T extends PostView>(p: T) => ({
     ...p,
+    link: p.kind === "note" ? null : postLink(p.thread, p.title).link,
     who: authorName(p.by),
     view: p.kind === "file" ? (viewer?.address(p) ?? null) : null,
     filesAt: p.kind === "file" && p.filesHere && viewer ? viewer.root(p.id) : null,

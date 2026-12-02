@@ -53,7 +53,11 @@ describe("a compiled oh-sponge", () => {
     const nextLine = lines(child.stdout);
     const { url } = (await nextLine()) as { url: string };
     expect(await nextLine()).toMatchObject({ event: "attention", new: 0 });
-    expect(await fetch(url).then((r) => r.text())).toContain("<title>Sponge</title>");
+    const html = await fetch(url).then((r) => r.text());
+    expect(html).toContain("<title>Sponge</title>");
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
+    const css = await fetch(new URL("app.css", url)).then((r) => r.text());
+    expect(css.replace(/\s/g, "")).toContain("@media(prefers-color-scheme:light)");
     expect((await fetch(`${url}app.js`)).headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect((await fetch(`${url}nope.js`)).status).toBe(404);
     expect(await fetch(`${url}api/links?view=reading`).then((r) => r.json())).toMatchObject({ hits: [] });

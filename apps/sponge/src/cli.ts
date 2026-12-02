@@ -54,6 +54,9 @@ Show the person something, or tell later sessions something:
   oh-sponge copy NAME|ID DIR    Copy a post's files into a new or empty folder, to start from them
   oh-sponge open NAME|ID        Show a post in a tab beside this session (only when the person asked)
   oh-sponge close NAME|ID       Close that tab when the person no longer needs it
+  oh-sponge panel show|hide     Show or hide this session's Sponge drawer
+  oh-sponge panel focus [POST]  Focus the library, or an already open post tab
+  oh-sponge panel open|close POST    Open or close a post here by its name, id or Sponge link
   oh-sponge pin|unpin|archive|unarchive NAME|ID     oh-sponge rename NAME|ID TITLE
   oh-sponge guide               What to post, what to keep out, and how to read notes
 
@@ -348,6 +351,8 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     case "open":
     case "close":
       return posts.tab(ctx, command, ref);
+    case "panel":
+      return posts.panel(ctx, rest);
     case "search":
     case "recent": {
       const store = reading();

@@ -142,6 +142,10 @@ export interface AppPost {
 export interface Posted {
   /** The post's id. */
   id: string;
+  /** Sponge returns a stable thread and a link to show the person, ready to paste as Markdown. */
+  thread?: string;
+  link?: string;
+  markdown?: string;
   /** The store could not be written here, so Sponge applies the post the next time it runs where it can. */
   handedIn: boolean;
 }

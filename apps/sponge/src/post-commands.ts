@@ -10,8 +10,8 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ago, size, when } from "./format.ts";
-import { LIMITS, PostError, STDIN_TYPES, addressKind, asFile, checkPost, credentialIn, gatherFiles, noteTitle, placeOf, postRef, type GatheredFile, type Place, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
-import type { Applied, SpongeRecord } from "./records.ts";
+import { LIMITS, PostError, STDIN_TYPES, addressKind, asFile, checkPost, credentialIn, gatherFiles, linkedThread, noteTitle, placeOf, postLink, postLinkText, postRef, threadOf, type GatheredFile, type Place, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
+import { isPanelAction, type Applied, type SpongeRecord } from "./records.ts";
 import { FOR_PERSON } from "./foryou.ts";
 import { authorName, READING_LIST, type LinksStore } from "./store.ts";
 import type { Principal } from "./types.ts";
@@ -131,20 +131,24 @@ export async function post(ctx: PostContext, targets: string[]): Promise<number>
   for (const n of notices) ctx.warn(n);
   const what = kind === "file" ? `${files.length} file${files.length === 1 ? "" : "s"}, ${size(files.reduce((n, f) => n + f.bytes, 0))}` : url!;
   if (!applied || applied.kind !== "post") {
-    if (ctx.flag("json")) ctx.print(JSON.stringify({ posted: checked.title, handedIn: true, id: e.id }));
-    else ctx.print(`Handed in: “${checked.title}” (${what}).\n${HANDED_IN}`);
+    const thread = threadOf(e.id, checked.name, checked.scope);
+    const links = postLink(thread, checked.title);
+    if (ctx.flag("json")) ctx.print(JSON.stringify({ posted: checked.title, handedIn: true, id: e.id, ref: postRef({ name: checked.name ?? null, thread }), thread, ...links }));
+    else ctx.print(`Handed in: “${checked.title}” (${what}).\n${HANDED_IN}\n${postLinkText(links, !!process.stdout.isTTY)}`);
     return 0;
   }
   const store = ctx.store!;
   const view = store.posts.view(applied.thread)!;
+  const links = postLink(view.thread, view.title);
   const folder = store.posts.folderOf({ id: e.id, files_here: kind === "file" ? 1 : 0 });
   if (ctx.flag("json")) {
-    ctx.print(JSON.stringify({ posted: view.title, handedIn: false, id: e.id, ref: postRef(view), thread: view.thread, version: view.versions, kind, url, folder, files: checked.files ?? [] }));
+    ctx.print(JSON.stringify({ posted: view.title, handedIn: false, id: e.id, ref: postRef(view), thread: view.thread, ...links, version: view.versions, kind, url, folder, files: checked.files ?? [] }));
   } else {
     const version = view.versions > 1 ? ` as version ${view.versions} of ${view.name}` : "";
     ctx.print(`Posted “${view.title}”${version} (${what}). The person sees it in Sponge, under For you.`);
     if (folder) ctx.print(`Sponge's copy: ${folder}`);
     if (!name && kind !== "link") ctx.print(`To update it later instead of adding another post, give it a name: --as NAME.`);
+    ctx.print(postLinkText(links, !!process.stdout.isTTY));
   }
   // A session posting in bursts buries the list; one named post kept up to date reads better.
   if (e.session && !name) {
@@ -357,7 +361,7 @@ export function list(ctx: PostContext, words: string[], since?: string): number 
     since, words: words.map((w) => w.toLowerCase()).filter(Boolean), all: ctx.flag("all"), limit: Number(ctx.option("limit") ?? 20) || 20,
   }) ?? [];
   if (ctx.flag("json")) {
-    ctx.print(JSON.stringify(found.map((p) => ({ ...p, ref: postRef(p), folder: store?.posts.folderOf({ id: p.id, files_here: p.filesHere ? 1 : 0 }) })), null, 2));
+    ctx.print(JSON.stringify(found.map((p) => ({ ...p, ref: postRef(p), ...(p.kind === "note" ? {} : postLink(p.thread, p.title)), folder: store?.posts.folderOf({ id: p.id, files_here: p.filesHere ? 1 : 0 }) })), null, 2));
     return 0;
   }
   if (!found.length) {
@@ -385,7 +389,7 @@ function find(ctx: PostContext, ref: string | undefined): { view: PostView; vers
   const place = placeOf(ctx.cwd);
   const found = ref ? store.posts.resolve(ref, place.scope) : null;
   const view = found && store.posts.view(found.thread);
-  if (!found || !view) throw new PostError(`No post ${ref ?? ""} here. Give a post's name or the id \`oh-sponge posts\` prints.`);
+  if (!found || !view) throw new PostError(`No post ${ref ?? ""} here. Give its name, id or Sponge link.`);
   return { view, version: found.version, place };
 }
 
@@ -406,8 +410,9 @@ export function show(ctx: PostContext, ref: string | undefined): number {
   const shown = versions.find((v) => v.id === (version ?? view.id)) ?? versions[0]!;
   const files = shown.files ? (JSON.parse(shown.files) as { path: string; bytes: number }[]) : [];
   const keptUntil = keptUntilOf(store, view, shown.id, versions);
+  const links = view.kind === "note" ? null : postLink(view.thread, view.title);
   if (ctx.flag("json")) {
-    ctx.print(JSON.stringify({ ...view, ref: postRef(view), shown: { ...shown, by_json: undefined, by: JSON.parse(shown.by_json), files }, folder: shown.folderPath, keptUntil, versions: versions.map((v) => ({ id: v.id, at: v.at, filesHere: !!v.files_here })) }, null, 2));
+    ctx.print(JSON.stringify({ ...view, ref: postRef(view), ...links, shown: { ...shown, by_json: undefined, by: JSON.parse(shown.by_json), files }, folder: shown.folderPath, keptUntil, versions: versions.map((v) => ({ id: v.id, at: v.at, filesHere: !!v.files_here })) }, null, 2));
   } else {
     const t = ctx.now().getTime();
     const by = JSON.parse(shown.by_json) as Principal;
@@ -418,6 +423,7 @@ export function show(ctx: PostContext, ref: string | undefined): number {
     const state = [view.openedAt && `Opened ${ago(view.openedAt, t)}`, view.pinned && "Pinned", view.archived && "Archived"].filter(Boolean);
     if (state.length) ctx.print(`${state.join(". ")}.`);
     if (shown.url) ctx.print(shown.url);
+    if (links) ctx.print(postLinkText(links, !!process.stdout.isTTY));
     if (shown.body) ctx.print(`\n${shown.body}`);
     if (files.length) {
       if (shown.folderPath) {
@@ -481,35 +487,56 @@ export function copy(ctx: PostContext, ref: string | undefined, dest: string | u
   return 0;
 }
 
-// ---- marks ----
+// ---- the OH panel ----
 
-/**
- * Ask OH to show a post in a tab beside the session, or to close that tab. OH reads the ask from
- * Sponge and shows it at once only for the session the person is looking at (RFC 0002, "Who may
- * open the panel"); the post stays in For you either way. An address that isn't on this Mac never
- * opens on an agent's ask: OH shows it in For you, and it opens in the person's browser when they
- * click it.
- */
-export function tab(ctx: PostContext, what: "open" | "close", ref: string | undefined): number {
+function tabTarget(ctx: PostContext, action: string, ref: string | undefined): PostView {
   const { view } = find(ctx, ref);
   if (view.kind === "note") throw new PostError(`“${view.title}” is a note: sessions read it in their brief, and the person in Sponge's Notes.`);
-  if (what === "open" && view.kind === "file" && !view.filesHere) throw new PostError(`The files of “${view.title}” are no longer on this Mac. Post them again to show them.`);
+  if (action === "open" && view.kind === "file" && !view.filesHere) throw new PostError(`The files of “${view.title}” are no longer on this Mac. Post them again to show them.`);
+  return view;
+}
+
+export function panel(ctx: PostContext, args: string[]): number {
+  const ohSession = ctx.env.OH_SESSION_ID?.trim();
+  if (!ohSession || ohSession.length > 200) throw new PostError("Run panel inside an OH session so it can address that session’s drawer.");
+  const [action, ref] = args;
+  if (!isPanelAction(action)) throw new PostError("Choose a panel action: show, hide, focus [POST], open POST or close POST.");
+  if (args.length > 2 || ((action === "show" || action === "hide") && ref !== undefined))
+    throw new PostError(`panel ${action} takes ${action === "show" || action === "hide" ? "no post" : "at most one post"}.`);
+  if ((action === "open" || action === "close") && !ref) throw new PostError(`panel ${action} needs a post's name, id or Sponge link.`);
+  // The post may still be in the sandbox drop. Its full link already names its exact thread;
+  // the writer applies posts before panel requests and checks the target then.
+  const linked = ref && !ctx.writable ? linkedThread(ref) : null;
+  const waiting = linked && !ctx.store?.posts.view(linked) ? linked : undefined;
+  const target = ref !== undefined && !waiting ? tabTarget(ctx, action, ref) : null;
+  const thread = target?.thread ?? waiting;
+  const applied = ctx.commit({ ...ctx.envelope(), kind: "panel", action, ohSession, thread });
+  if (ctx.flag("json")) ctx.print(JSON.stringify({ action, ohSession, thread, handedIn: !applied }));
+  else {
+    const subject = target ? `“${target.title}”` : ref ?? (action === "focus" ? "the Sponge library" : "this session’s Sponge drawer");
+    ctx.print(applied ? `Asked OH to ${action} ${subject}.` : `Handed in: ${action} ${subject}.\n${HANDED_IN}`);
+  }
+  return 0;
+}
+
+/** Older callers use these events to address the issuing session's tabs. */
+export function tab(ctx: PostContext, what: "open" | "close", ref: string | undefined): number {
+  const view = tabTarget(ctx, what, ref);
   const e = ctx.envelope();
   const applied = ctx.commit({ ...e, kind: what, thread: view.thread, ohSession: ctx.env.OH_SESSION_ID });
   if (ctx.flag("json")) ctx.print(JSON.stringify({ [what === "open" ? "opened" : "closed"]: view.title, handedIn: !applied, thread: view.thread }));
   else if (!applied) ctx.print(`Handed in: ${what} “${view.title}”.\n${HANDED_IN}`);
-  else if (what === "open" && opensInBrowser(view)) ctx.print(`Asked OH to show “${view.title}”. It opens in the person's browser only when they click it, so it waits for them in Sponge, under For you.`);
-  else if (what === "open") ctx.print(`Asked OH to show “${view.title}”. If the person is looking at another session, it waits for them in Sponge, under For you.`);
+  else if (what === "open" && ctx.env.OH_SESSION_ID) {
+    const follow = hasExternalAddress(view) ? " The person can follow the external address from that tab." : "";
+    ctx.print(`Asked OH to show “${view.title}” in this session’s Sponge drawer.${follow}`);
+  } else if (what === "open") ctx.print(`The person can open “${view.title}” from the Sponge library.`);
   else ctx.print(`Asked OH to close “${view.title}”. It stays in Sponge.`);
   if (!ctx.env.OH_SESSION_ID && what === "open") ctx.warn("This session does not run in OH, so nothing opens on its own. The person finds it in Sponge.");
   return 0;
 }
 
-/**
- * Whether OH opens a post in the person's browser, on their click, rather than in a tab: a link, or a
- * page that isn't on this Mac (`SpongeTabs.opening` in Oh.app).
- */
-function opensInBrowser(view: PostView): boolean {
+/** The drawer lets the person follow a web link or non-loopback page from its tab. */
+function hasExternalAddress(view: PostView): boolean {
   if (view.kind === "link") return true;
   if (view.kind !== "page" || !view.url) return false;
   try {

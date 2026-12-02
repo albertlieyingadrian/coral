@@ -22,6 +22,7 @@ import {
   PostError,
   checkPost,
   credentialIn,
+  linkedThread,
   threadOf,
   type PostFile,
   type PostInput,
@@ -31,6 +32,7 @@ import {
   type PostView,
 } from "./posts.ts";
 import { cutoff } from "./retention.ts";
+import type { PanelAction } from "./records.ts";
 import { scrubText } from "./scrub.ts";
 import type { LinksStore } from "./store.ts";
 import type { Principal } from "./types.ts";
@@ -80,7 +82,7 @@ export interface Use {
   id: string;
   at: string;
   /** Read posts (`brief`, `show`, `copy`), or asked OH to show a post or close its tab (`open`, `close`). */
-  what: "brief" | "show" | "copy" | "open" | "close";
+  what: "brief" | "show" | "copy" | "open" | "close" | `panel-${PanelAction}`;
   by: Principal;
   session?: string;
   /** The OH session that asked, for `open` and `close`. */
@@ -518,6 +520,8 @@ export class PostStore {
    */
   resolve(ref: string, scope: string | null): { thread: string; version?: string } | null {
     if (!this.available) return null;
+    const thread = linkedThread(ref.trim());
+    if (thread) return this.db.query("SELECT thread FROM threads WHERE thread = ?").get(thread) as { thread: string } | null;
     const r = ref.trim().toLowerCase();
     if (POST_NAME.test(r) && scope !== null) {
       const here = threadOf("", r, scope);

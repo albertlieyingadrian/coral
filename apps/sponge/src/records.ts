@@ -116,7 +116,22 @@ export interface TabRecord extends Envelope {
   ohSession?: string;
 }
 
-export type SpongeRecord = SaveRecord | MarkRecord | SearchedRecord | FeedbackRecord | PostRecord | PostMarkRecord | UseRecord | TabRecord;
+const PANEL_ACTIONS = ["show", "hide", "focus", "open", "close"] as const;
+export type PanelAction = (typeof PANEL_ACTIONS)[number];
+
+export function isPanelAction(value: unknown): value is PanelAction {
+  return (PANEL_ACTIONS as readonly unknown[]).includes(value);
+}
+
+/** A request for the drawer or one of its tabs, scoped to the OH session making it. */
+export interface PanelRecord extends Envelope {
+  kind: "panel";
+  action: PanelAction;
+  ohSession: string;
+  thread?: string;
+}
+
+export type SpongeRecord = SaveRecord | MarkRecord | SearchedRecord | FeedbackRecord | PostRecord | PostMarkRecord | UseRecord | TabRecord | PanelRecord;
 
 /** The fields every record starts with, for a command running now. */
 export function newEnvelope(by: Principal, session: string | undefined, project: string | undefined, now: Date = new Date()): Envelope {
@@ -308,6 +323,16 @@ export function parseRecord(value: unknown, now: Date = new Date()): SpongeRecor
       if (!THREAD_ID.test(thread)) return bad("bad post id");
       return { ...envelope, kind: v.kind, thread, ohSession: optionalText(v.ohSession, "OH session", 200) };
     }
+    case "panel": {
+      if (!isPanelAction(v.action)) return bad("unknown panel action");
+      const ohSession = text(v.ohSession, "OH session", 200).trim();
+      if (!ohSession) return bad("a panel request needs its OH session");
+      const thread = optionalText(v.thread, "post id", 16);
+      if (thread !== undefined && !THREAD_ID.test(thread)) return bad("bad post id");
+      if ((v.action === "open" || v.action === "close") && !thread) return bad("this panel action needs a post");
+      if ((v.action === "show" || v.action === "hide") && thread) return bad("this panel action takes no post");
+      return { ...envelope, kind: "panel", action: v.action, ohSession, thread };
+    }
     default:
       // A kind this build has not heard of was added later.
       if (typeof v.kind === "string" && /^[a-z][a-z-]{0,39}$/.test(v.kind)) throw new NewerRecordError();
@@ -329,7 +354,7 @@ export type Applied =
   | { kind: "post"; created: boolean; thread: string }
   | { kind: "post-mark"; recorded: boolean }
   | { kind: "use" }
-  | { kind: "open" | "close" };
+  | { kind: "open" | "close" | "panel" };
 
 /**
  * Apply one checked record. `handedIn` is for a record that came through the drop folder: it was
@@ -374,11 +399,13 @@ export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false
       return { kind: "use" };
     }
     case "open":
-    case "close": {
-      const view = store.posts.view(r.thread);
-      if (!view) return bad("no such post");
-      if (view.kind === "note") return bad("a note is not opened");
-      store.posts.recordUse({ id: r.id, at: r.at, what: r.kind, by: r.by, session: r.session, ohSession: r.ohSession, scope: view.scope, post: r.thread });
+    case "close":
+    case "panel": {
+      const view = r.thread ? store.posts.view(r.thread) : null;
+      if (r.thread && !view) return bad("no such post");
+      if (view?.kind === "note") return bad("a note is not opened");
+      const what = r.kind === "panel" ? `panel-${r.action}` as const : r.kind;
+      store.posts.recordUse({ id: r.id, at: r.at, what, by: r.by, session: r.session, ohSession: r.ohSession, scope: view?.scope, post: r.thread });
       return { kind: r.kind };
     }
     case "search": {
@@ -414,7 +441,7 @@ export interface TakenIn {
 const MAX_WAITING = 5000;
 
 /** Searches before the feedback that names them; then in the order they were made. */
-const ORDER: Record<SpongeRecord["kind"], number> = { search: 0, save: 1, post: 1, mark: 2, "post-mark": 2, feedback: 3, use: 3, open: 3, close: 3 };
+const ORDER: Record<SpongeRecord["kind"], number> = { search: 0, save: 1, post: 1, mark: 2, "post-mark": 2, feedback: 3, use: 3, open: 3, close: 3, panel: 3 };
 
 /**
  * Take in what sandboxed sessions handed in. Cheap when nothing waits: it lists a folder or two.

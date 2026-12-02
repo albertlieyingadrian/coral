@@ -291,7 +291,7 @@ export interface PostsReport {
   briefSessions: number;
   /** A session showed or copied a post another session made. */
   crossReads: number;
-  /** A session asked OH to show a post in a tab (`post --open`, `open`). */
+  /** A session asked OH to show a post in a tab. */
   asked: number;
   /** Posts' files on this device, against the limit. */
   fileBytes: number;
@@ -337,7 +337,7 @@ function postsReport(store: LinksStore, from: string, now: Date): PostsReport {
       )
       .get(from) as { n: number }
   ).n;
-  const asked = (store.db.query("SELECT count(*) AS n FROM uses WHERE what = 'open' AND at >= ?").get(from) as { n: number }).n;
+  const asked = (store.db.query("SELECT count(*) AS n FROM uses WHERE what IN ('open', 'panel-open') AND at >= ?").get(from) as { n: number }).n;
   return {
     ...empty,
     made: forPerson.length,
