@@ -337,13 +337,39 @@ describe("posts and notes from a session that may only read the store", () => {
     expect(readdirSync(join(w.dir, "work", "dotted")).sort()).toEqual([".DS_Store", "img", "index.html"]);
   }, LONG);
 
-  asUser("with no store at all, the brief says so in one line and does not fail", () => {
+  asUser("with no store at all, the brief is the one an empty store gives, and does not fail", () => {
     const w = world();
     mkdirSync(w.storeDir, { mode: 0o500 });
     const r = ok(run(w, ["brief"], "agent"));
-    expect(r.out.trimEnd().split("\n")).toHaveLength(1);
-    expect(r.out).toStartWith("Sponge has no notes for this session:");
+    expect(r.out.trimEnd().split("\n")).toHaveLength(2);
+    expect(r.out).toStartWith("Sponge has nothing for work yet:");
     expect(readdirSync(w.storeDir)).toEqual([]);
+  }, LONG);
+
+  test("a session that only looks makes no store, so it never starts Sponge on a Mac", () => {
+    const w = world();
+    mkdirSync(w.storeDir); // this session may write here, and nothing was ever left
+    const brief = ok(run(w, ["brief"], "agent")).out;
+    expect(brief.trimEnd().split("\n")).toHaveLength(2);
+    expect(brief).toStartWith("Sponge has nothing for work yet:");
+    expect(JSON.parse(ok(run(w, ["brief", "--json"], "agent")).out)).toMatchObject({ notes: [], globalNotes: [], links: [], posts: [] });
+    expect(ok(run(w, ["guide"], "agent")).out).toContain("oh-sponge brief");
+    expect(ok(run(w, ["posts"], "agent")).out).toBe("No posts yet.\n");
+    expect(JSON.parse(ok(run(w, ["posts", "--notes", "--json"])).out)).toEqual([]);
+    for (const args of [["show", "coverage"], ["copy", "coverage", "from-coverage"], ["report"], ["stats"], ["export"]]) {
+      const r = run(w, args);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("Sponge has nothing on this Mac yet.");
+    }
+    expect(readdirSync(w.storeDir)).toEqual([]);
+    expect(readdirSync(join(w.dir, "work"))).toEqual([]);
+    expect(existsSync(w.drop)).toBe(false);
+
+    // Leaving something is Sponge's first use, and from then on a look reads the store.
+    ok(run(w, ["note", "The release job reads the site from main when it publishes."], "agent"));
+    expect(existsSync(w.db)).toBe(true);
+    expect(ok(run(w, ["brief"], "agent")).out).toContain("The release job reads the site from main");
+    expect(stats(w).posts.notes).toBe(1);
   }, LONG);
 
   test("the guide is the skill without its header", () => {

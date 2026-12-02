@@ -25,6 +25,8 @@ export interface PostContext {
   store: LinksStore | null;
   /** Why there is no store, when there is none. */
   unreadable?: string;
+  /** Nothing was ever left on this Mac, and this command only looks, so no store was made for it. */
+  missing?: boolean;
   writable: boolean;
   owner: Owner;
   cwd: string;
@@ -322,6 +324,12 @@ export function formatBrief(b: Brief, now: Date): string {
 }
 
 export function brief(ctx: PostContext): number {
+  if (ctx.missing) {
+    // Nothing was ever left on this Mac: the brief an empty store gives, with no store made for it.
+    const empty: Brief = { place: placeOf(ctx.cwd), notes: [], globalNotes: [], links: [], posts: [], more: { notes: 0, globalNotes: 0, links: 0, posts: 0 } };
+    ctx.print(ctx.flag("json") ? JSON.stringify(empty, null, 2) : formatBrief(empty, ctx.now()));
+    return 0;
+  }
   if (!ctx.store) {
     // A brief is a convenience: with no store to read, it says so in one line and lets the work go on.
     if (ctx.flag("json")) ctx.print(JSON.stringify({ unavailable: ctx.unreadable ?? "no store" }));
@@ -340,15 +348,16 @@ export function brief(ctx: PostContext): number {
 // ---- reading posts ----
 
 export function list(ctx: PostContext, words: string[], since?: string): number {
-  const store = reading(ctx);
+  // Where nothing was ever left on this Mac there is nothing to list, and no store is made for it.
+  const store = ctx.missing ? null : reading(ctx);
   const place = placeOf(ctx.cwd);
   const notes = ctx.flag("notes");
-  const found = store.posts.list({
+  const found = store?.posts.list({
     scope: ctx.flag("repo") ? place.scope : undefined, global: ctx.flag("repo") && notes, kinds: notes ? ["note"] : FOR_PERSON,
     since, words: words.map((w) => w.toLowerCase()).filter(Boolean), all: ctx.flag("all"), limit: Number(ctx.option("limit") ?? 20) || 20,
-  });
+  }) ?? [];
   if (ctx.flag("json")) {
-    ctx.print(JSON.stringify(found.map((p) => ({ ...p, ref: postRef(p), folder: store.posts.folderOf({ id: p.id, files_here: p.filesHere ? 1 : 0 }) })), null, 2));
+    ctx.print(JSON.stringify(found.map((p) => ({ ...p, ref: postRef(p), folder: store?.posts.folderOf({ id: p.id, files_here: p.filesHere ? 1 : 0 }) })), null, 2));
     return 0;
   }
   if (!found.length) {

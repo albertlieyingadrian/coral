@@ -172,13 +172,25 @@ export interface Access {
   writable: boolean;
   /** Why there is no store to read, when there is none. */
   unreadable?: string;
+  /** Nothing was ever left on this Mac, and the command only looks, so it made no store. */
+  missing?: boolean;
   /** Where a session that may not write the store leaves its records. */
   folders: string[];
 }
 
-function openAccess(readOnly = false): Access {
+/**
+ * Commands that only show what is there. Where Sponge has no store yet and nothing waits to be taken
+ * in, they make none: Sponge's first use on a Mac is the person opening it, or a session leaving
+ * something or looking for a link, never a session that only looks, as the OH session card asks every
+ * session to before unfamiliar work. `guide` doesn't open the store at all.
+ */
+const ONLY_LOOK = new Set(["brief", "posts", "show", "copy", "report", "stats", "export"]);
+
+function openAccess(readOnly = false, onlyLooks = false): Access {
   const config = loadConfig();
   const folders = spongeDropFolders(DB_PATH);
+  if (onlyLooks && !existsSync(DB_PATH) && !waitingCount(folders))
+    return { store: null, writable: false, missing: true, unreadable: "Sponge has nothing on this Mac yet.", folders };
   if (!readOnly && storeIsWritable(DB_PATH)) {
     try {
       return { store: new LinksStore(DB_PATH, config.owner, { retention: config.retention }), writable: true, folders };
@@ -298,7 +310,7 @@ async function run(access: Access, command: string, rest: string[], values: Valu
   }
 
   const ctx: posts.PostContext = {
-    store: access.store, unreadable: access.unreadable, writable: access.writable,
+    store: access.store, unreadable: access.unreadable, missing: access.missing, writable: access.writable,
     get owner() {
       return loadConfig().owner;
     },
@@ -335,9 +347,6 @@ async function run(access: Access, command: string, rest: string[], values: Valu
     case "open":
     case "close":
       return posts.tab(ctx, command, ref);
-    case "guide":
-      console.log(skill.replace(/^---\n[\s\S]*?\n---\n+/, ""));
-      return 0;
     case "search":
     case "recent": {
       const store = reading();
@@ -659,8 +668,13 @@ export async function main(argv = process.argv.slice(2), options: { assets?: Ass
     console.log(HELP);
     return 0;
   }
+  if (command === "guide") {
+    console.log(skill.replace(/^---\n[\s\S]*?\n---\n+/, ""));
+    return 0;
+  }
   try {
-    return await withAccess(openAccess, (access) => run(access, command, rest, values, options));
+    const onlyLooks = ONLY_LOOK.has(command);
+    return await withAccess((readOnly) => openAccess(readOnly, onlyLooks), (access) => run(access, command, rest, values, options));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
