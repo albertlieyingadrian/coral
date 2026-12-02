@@ -157,7 +157,7 @@ Three checks, none of which is the author's opinion:
 
 ## Reaching every session
 
-- **The session card.** The Router gives each session a short card. When Oh.app carries `oh-sponge` and Sponge is on, the card gains three sentences: what Sponge is, to run `brief` before unfamiliar work, and to `post` what the person should see. The Router also sets `OH_SPONGE` to the program's path, so no PATH change is needed.
+- **The session card.** The Router gives each session a short card. When Oh.app carries `oh-sponge` and Sponge is on, the card gains three sentences: what Sponge is, to run `brief` before unfamiliar work, and to `post` what the person should see. The Router also sets `OH_SPONGE` to the program's path, so no PATH change is needed. The Router reads Sponge's switch from the Oh.app it runs inside, at each launch, because Oh.app can be connected to a Router on another Mac; a Router installed on its own adds neither. A switch that was never set counts as off, so the release that turns Sponge on by default sets it when the app opens. Turning Sponge off stops the helper, hides the panel and leaves the card out of new sessions; a terminal set up with the command link can still run `oh-sponge`.
 - **`oh-sponge guide`** prints the full guidance from the program itself, so it matches the installed version and needs no skill folder. The skill file carries the same text, under a description that fires when an agent makes something for the person, starts work in a repository or looks for a link.
 - **Sessions OH didn't start** get the skill and an `oh-sponge` link in `~/.local/bin` from Help → Use with Coding Agents, the way `oh-router` is installed today. OH never replaces a link that points somewhere else.
 - **Sandboxes** need nothing: reads work and writes take the drop folder.
@@ -182,7 +182,7 @@ Any other address opens in the default browser, as today. Only a visible tab hol
 
 **Who may open the panel.** `post --open` and `oh-sponge open` show the tab at once only when the post comes from the session the person has selected, or when the panel is already open. From any other session the post counts as new and nothing moves. A link post opens in the default browser only when OH is in front and the ask comes from the selected session, since a browser window takes the person away from OH. A setting turns this off.
 
-**Lifetime.** Until Sponge is first used on a Mac, nothing runs: no helper and no web view. First use is the person opening the panel or an agent's first post, which Oh.app notices by watching the drop folder. From then on the helper starts a few seconds after OH launches, off the main thread, and restarts after a crash with a growing delay. The first time the panel opens, one line says what Sponge reads (this Mac's Claude Code and Codex transcripts) and where it keeps it, next to the switch that turns it off.
+**Lifetime.** Until Sponge is first used on a Mac, nothing runs: no helper and no web view. First use is the person opening the panel or an agent's first post. Oh.app notices it by watching the store's folder and the drop folders, or the nearest folders above them that exist, each without what is under it. From then on the helper starts a few seconds after OH launches, off the main thread, and restarts after a crash with a growing delay. The first time the panel opens, one line says what Sponge reads (this Mac's Claude Code and Codex transcripts) and where it keeps it, next to the switch that turns it off.
 
 **Devices.** A tab is an app or a post on a device. Local tabs load from 127.0.0.1. A tab from another device needs the Router to carry requests to that device's helper. A tab's identity already names its device, so the strip does not change when that arrives.
 
@@ -238,7 +238,7 @@ The contract and the runtime are in this repository, with [examples/checklist](.
 
 | When | Budget | Checked by |
 |---|---|---|
-| Sponge never used | no process, no web view, one folder watch | a host test |
+| Sponge never used | no process, no web view, and a watch on three folders at most, none on what is under them | a host test |
 | the helper is idle | no CPU between events, under 60 MB | measured on a made-up history |
 | a transcript changes | indexed within 5 s, reading only what changed; within 60 s for one quiet for 15 minutes whose event was lost | a test |
 | a post arrives | in the list and in the count within 1 s | a test |
