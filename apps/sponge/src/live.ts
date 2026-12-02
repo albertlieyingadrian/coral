@@ -19,7 +19,8 @@
  * - 60 seconds after the first event since the last walk, every transcript is checked, which
  *   finds an older transcript that grew while its event was lost;
  * - a full pass runs every 10 minutes whatever happens. It also finds new transcript folders and
- *   drop folders, takes in the drop folders and prunes the store.
+ *   drop folders, takes in the drop folders, and starts the store's upkeep and prune beside the
+ *   rounds when they are due.
  *
  * Between events nothing runs but the 10-minute timer. A backlog, such as the first reading of
  * two weeks of transcripts, is read in turns of up to 4 seconds with as long a rest after each,
@@ -32,7 +33,7 @@ import { forgetStale, indexFile } from "./indexer.ts";
 import { takeIn } from "./records.ts";
 import { discoverRoots, type Root, type TranscriptFile } from "./roots.ts";
 import { Scanner } from "./scan.ts";
-import type { LinksStore } from "./store.ts";
+import type { LinksStore, PruneResult } from "./store.ts";
 
 export interface LiveOptions {
   /** Where transcripts are kept; looked up again on every full pass. */
@@ -54,6 +55,11 @@ export interface LiveOptions {
   budgetMs?: number;
   /** Told after each round. */
   onRound?: (round: Round) => void;
+  /**
+   * Told after upkeep or a prune that ran beside the rounds (`LinksStore.tendGently`), with the
+   * prune's counts if one ran to its end.
+   */
+  onTended?: (pruned: PruneResult | null) => void;
   onError?: (where: string, error: unknown) => void;
   /** For tests: the watcher to use. */
   watch?: typeof watch;
@@ -102,6 +108,10 @@ export class Live {
   private version: number;
   private next: RoundKind | null = null;
   private running: Promise<void> | null = null;
+  /** Upkeep or a prune going on beside the rounds. */
+  private tending: Promise<void> | null = null;
+  /** A backlog was read in turns; when it is all read, memory it took is given back. */
+  private backlog = false;
   private readonly timers: Partial<Record<"settle" | "quick" | "walk" | "full" | "more", ReturnType<typeof setTimeout>>> = {};
   private stopped = false;
   /** Resolves when the first full pass is done. */
@@ -116,7 +126,14 @@ export class Live {
     this.budgetMs = options.budgetMs ?? 4_000;
     this.watchFn = options.watch ?? watch;
     this.version = dataVersion(store);
-    this.ready = this.run("full");
+    // Watch at once, so nothing said from now on is missed, and read on the next turn of the event
+    // loop, so the program that made this (`serve`) can say where it is first.
+    try {
+      this.arm();
+    } catch (error) {
+      options.onError?.("watch", error);
+    }
+    this.ready = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => this.run("full"));
   }
 
   /** Look again soon, as if an event came. */
@@ -132,7 +149,7 @@ export class Live {
     for (const t of Object.values(this.timers)) clearTimeout(t);
     for (const { watcher } of this.watchers.values()) watcher.close();
     this.watchers.clear();
-    while (this.running) await this.running;
+    while (this.running || this.tending) await (this.running ?? this.tending);
   }
 
   /** What it watches and remembers, for tests and `stats`. */
@@ -219,11 +236,31 @@ export class Live {
     } catch (error) {
       this.options.onError?.("transcripts", error);
     }
-    if (kind === "full") step("prune", () => this.store.maybePrune());
+    if (kind === "full") this.tendBeside();
     result.waiting = this.waiting.size;
     result.ms = performance.now() - started;
     if (kind === "full") this.schedule("full", this.fullEveryMs, "full");
     this.options.onRound?.(result);
+  }
+
+  /**
+   * Upkeep and a prune when they are due, beside the rounds rather than in one: after weeks away, or
+   * new rules, they take many steps, and the rounds go on reading what is said meanwhile.
+   */
+  private tendBeside(): void {
+    if (this.tending || this.stopped || !this.store.tendDue()) return;
+    this.tending = this.store
+      .tendGently({ stopped: () => this.stopped })
+      .then(
+        (pruned) => {
+          this.options.onTended?.(pruned);
+          giveBackMemory();
+        },
+        (error) => this.options.onError?.("prune", error),
+      )
+      .finally(() => {
+        this.tending = null;
+      });
   }
 
   private async transcripts(kind: RoundKind, result: Round): Promise<void> {
@@ -274,8 +311,15 @@ export class Live {
         this.options.onError?.("index", error); // read again when it next changes, or on the next walk
       }
     }
-    if (!this.waiting.size || this.stopped) return;
+    if (!this.waiting.size || this.stopped) {
+      if (this.backlog && !this.waiting.size) {
+        this.backlog = false;
+        giveBackMemory();
+      }
+      return;
+    }
     // A backlog: rest as long as this turn took, then read on.
+    this.backlog = true;
     if (!resting) this.restUntil = performance.now() + Math.min(this.budgetMs, Math.max(50, performance.now() - started));
     this.schedule("more", Math.max(0, this.restUntil - performance.now()), "events");
   }
@@ -334,4 +378,13 @@ export class Live {
 /** Changes when another connection commits to the store, and never for this one's own writes. */
 function dataVersion(store: LinksStore): number {
   return (store.db.query("PRAGMA data_version").get() as { data_version: number }).data_version;
+}
+
+/**
+ * Collect garbage now, once a backlog or a prune is done. Reading a backlog takes memory a few
+ * transcripts at a time, and the runtime keeps what it freed for a long time while the program
+ * waits for the next event: measured on the helper, 95 MB four minutes after a backlog of 1 GB.
+ */
+function giveBackMemory(): void {
+  Bun.gc(true);
 }

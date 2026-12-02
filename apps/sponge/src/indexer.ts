@@ -25,8 +25,10 @@ export interface IndexOptions {
   /** Stop starting new files after this long; the rest are read on the next run. */
   budgetMs?: number;
   onFile?: (file: TranscriptFile, added: number) => void;
-  /** Apply retention after the pass (at most hourly). On by default. */
+  /** Apply retention after the pass (at most hourly), and any upkeep waiting. On by default. */
   prune?: boolean;
+  /** Stop that after this long, leaving the rest for later (`LinksStore.tendGently`). */
+  pruneBudgetMs?: number;
 }
 
 export interface IndexResult {
@@ -90,7 +92,7 @@ export async function indexTranscripts(store: LinksStore, options: IndexOptions 
     options.onFile?.(file, r.added);
   }
   forgetStale(store, new Set(files.map((f) => f.path)), options.sinceMs ?? 0);
-  if (options.prune !== false) store.maybePrune();
+  if (options.prune !== false) await store.tendGently({ budgetMs: options.pruneBudgetMs });
   result.seconds = (performance.now() - started) / 1000;
   return result;
 }

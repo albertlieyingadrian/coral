@@ -252,7 +252,8 @@ class NowhereToWriteError extends Error {
 async function freshen(store: LinksStore, budgetMs: number, quiet: boolean): Promise<void> {
   const config = loadConfig();
   const first = store.stats().files === 0;
-  const r = await indexTranscripts(store, { sinceMs: Date.now() - config.backfillDays * 864e5, budgetMs });
+  // A search waits for the store's prune and upkeep a quarter of a second at most; the helper, or the next command, does the rest.
+  const r = await indexTranscripts(store, { sinceMs: Date.now() - config.backfillDays * 864e5, budgetMs, pruneBudgetMs: 250 });
   if (!quiet && (r.remaining > 0 || first))
     console.error(`(${r.remaining} transcripts not read yet${first ? "; this is the first run" : ""}. Run \`oh-sponge index\` once to read them all.)`);
 }
@@ -557,8 +558,11 @@ async function run(access: Access, command: string, rest: string[], values: Valu
       return 0;
     }
     case "prune": {
-      const r = writing().prune({ dryRun: flag("dry-run") });
+      const store = writing();
+      const r = flag("dry-run") ? store.prune({ dryRun: true }) : (await store.pruneGently())!;
       if (flag("json")) console.log(JSON.stringify(r));
+      else if (r.waitedFor)
+        console.log("Nothing pruned yet: Sponge is still bringing the store up to date for settings another program read. It prunes once that is done.");
       else {
         const dry = flag("dry-run");
         console.log(`${dry ? "Would drop" : "Dropped"} ${r.sightings} sightings and ${r.searches} old searches nobody judged; ${r.links} links ${dry ? "would leave" : "left"} the store.`);

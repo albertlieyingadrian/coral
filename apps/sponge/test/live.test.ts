@@ -13,7 +13,7 @@ import type { PostInput } from "../src/posts.ts";
 import { newEnvelope, type SpongeRecord } from "../src/records.ts";
 import { Scanner } from "../src/scan.ts";
 import { serveLinks } from "../src/server.ts";
-import { LinksStore } from "../src/store.ts";
+import { LinksStore, type PruneResult } from "../src/store.ts";
 import type { Principal } from "../src/types.ts";
 import { canonicalize } from "../src/url.ts";
 import { AT_FIXTURE, CLAUDE_SESSION, FIXTURE_NOW, OWNER, at, tempDir, writeFixture } from "./fixture.ts";
@@ -224,12 +224,17 @@ describe("the live loop", () => {
     events.onChange((c) => changes.push(c));
     const live = new Live(store, { roots: () => [], storeFile: path, onRound: () => events.check() });
     await live.ready;
-    const other = new LinksStore(path, OWNER, AT_FIXTURE);
     try {
-      other.save({ url: "https://bun.sh/docs/api/sqlite", by: PERSON, source: "cli" });
+      // Another process, as an agent's `post` is: the watcher on the log hears nothing from a
+      // second connection in this one.
+      const save = `import { LinksStore } from ${JSON.stringify(join(import.meta.dir, "../src/store.ts"))};
+        const store = new LinksStore(${JSON.stringify(path)}, ${JSON.stringify(OWNER)}, { now: () => new Date(${FIXTURE_NOW.getTime()}) });
+        store.save({ url: "https://bun.sh/docs/api/sqlite", by: ${JSON.stringify(PERSON)}, source: "cli" });
+        store.close();`;
+      const other = Bun.spawn([process.execPath, "-e", save], { stdout: "ignore", stderr: "inherit" });
+      expect(await other.exited).toBe(0);
       expect(await until(() => changes.some((c) => c.links), 1000)).toBeLessThan(1000);
     } finally {
-      other.close();
       await live.stop();
     }
   });
@@ -281,6 +286,32 @@ describe("the live loop", () => {
       expect(rounds.reduce((n, r) => n + r.files, 0)).toBe(files.length);
       expect(store.filePaths().sort()).toEqual(files);
       expect(root).toBeTruthy();
+    } finally {
+      await live.stop();
+    }
+  });
+
+  test("goes on with upkeep another program left, beside its rounds, and says when it is done", async () => {
+    const { store: first, path, roots } = home();
+    first.importLines(
+      Array.from({ length: 1200 }, (_, i) => {
+        const c = canonicalize(`https://example.org/page-${i}`)!;
+        return JSON.stringify({ t: "sighting", id: `page-${i}`, key: c.key, url: c.url, at: at(30), relation: "visited", by: CLAUDE, source: "claude", session: "session-a", device: "test-device", secret: false });
+      }),
+    );
+    // As a program with other settings leaves it: links derived by other rules.
+    first.db.query("UPDATE meta SET value = 'other rules' WHERE name = 'rules'").run();
+    first.close();
+    const store = new LinksStore(path, OWNER, { ...AT_FIXTURE, upkeepAtOpenMs: 0 });
+    expect(store.upkeepDue()).toBe(true);
+    const tended: (PruneResult | null)[] = [];
+    const live = new Live(store, { roots: () => roots, onTended: (pruned) => tended.push(pruned) });
+    await live.ready;
+    try {
+      await until(() => tended.length > 0);
+      expect(tended).toEqual([null]);
+      expect(store.upkeepDue()).toBe(false);
+      expect(store.db.query("SELECT value FROM meta WHERE name = 'derive'").get()).toBeNull();
     } finally {
       await live.stop();
     }
@@ -377,6 +408,25 @@ describe("what changed", () => {
     events.check();
     expect(changes.at(-1)).toEqual({ links: true, posts: true });
     other.close();
+  });
+
+  test("links derived again show once this program's upkeep ends, though no row was added or removed", () => {
+    const path = join(scratch(), "store", "sponge.sqlite");
+    const first = new LinksStore(path, OWNER, { now: () => NOW });
+    first.save({ url: "https://github.com/demo-owner/app/pull/42", by: CLAUDE, source: "cli" });
+    // Derived by other settings, as a program that read them leaves the store.
+    first.db.query("UPDATE meta SET value = 'other rules' WHERE name = 'rules'").run();
+    first.close();
+    const store = new LinksStore(path, OWNER, { now: () => NOW, upkeepAtOpenMs: 0 });
+    expect(store.upkeepDue()).toBe(true);
+    const events = new StoreEvents(store);
+    const changes: Change[] = [];
+    events.onChange((c) => changes.push(c));
+    store.upkeep();
+    events.check();
+    expect(changes).toEqual([{ links: true, posts: true }]);
+    events.check();
+    expect(changes.length).toBe(1);
   });
 
   test("an agent's request to show a post counts only while it is fresh, and only once", () => {

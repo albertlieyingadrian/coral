@@ -296,16 +296,6 @@ function searchIndexVersion(db: Database): string {
   return `${SEARCH_INDEX} sqlite ${(db.query("SELECT sqlite_version() AS v").get() as { v: string }).v}`;
 }
 
-/** Empty the search index and fill it again from the sightings. */
-function reindexSearch(db: Database): void {
-  db.exec("DROP TABLE IF EXISTS sightings_fts");
-  db.exec(SEARCH_TABLE);
-  const addSighting = db.query("INSERT INTO sightings_fts (rowid, title, address, context) VALUES (?, ?, ?, ?)");
-  for (const r of db.query("SELECT rowid, url, label, note, context FROM sightings").iterate() as Iterable<{ rowid: number; url: string; label: string | null; note: string | null; context: string | null }>)
-    addSighting.run(r.rowid, ...searchText(r));
-  db.query("INSERT INTO meta (name, value) VALUES ('search_index', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(searchIndexVersion(db));
-}
-
 export const MARK_FIELDS = ["archived", "read", "title"] as const;
 export type MarkField = (typeof MARK_FIELDS)[number];
 
@@ -400,6 +390,13 @@ export interface StoreOptions {
   readOnly?: boolean;
   /** Where posts' files are kept. By default a folder beside the store named after it: `sponge-posts`. */
   filesDir?: string;
+  /** For tests: how long opening the store spends on upkeep it finds waiting (100 ms). */
+  upkeepAtOpenMs?: number;
+  /**
+   * For tests: how long a step of a prune or of upkeep takes rows before it commits (20 ms).
+   * Infinity makes each step take as many as it would on the fastest machine.
+   */
+  stepMs?: number;
 }
 
 const LATEST = Math.max(...MIGRATIONS.map((m) => m.version));
@@ -426,10 +423,102 @@ export interface PruneResult {
   postBytes: number;
   /** Records of sessions reading posts, once older than the research window. */
   uses: number;
+  /**
+   * Set when nothing was pruned because upkeep for other settings is under way (`LinksStore.upkeep`):
+   * the programs with those settings finish it, and a later prune goes ahead.
+   */
+  waitedFor?: "upkeep";
 }
 
 /** A full prune runs at most this often from indexing; writes never add what is already expired. */
 const PRUNE_EVERY_MS = 36e5;
+/**
+ * A step of a prune or of upkeep takes rows until this long has gone, then works out what they
+ * touched and commits: about 25 ms in all. On 160,000 made-up sightings, removing one took about
+ * 75 µs (most of it taking its words out of the search index, and the commit), giving one a tier
+ * 13 µs, deriving a link again 52 µs and putting a row in the search index 14 µs.
+ */
+const STEP_MS = 20;
+/**
+ * The most sightings of one address a step of a prune removes. A store left for weeks can have a
+ * hundred thousand to remove, which in one transaction held the store for ten seconds and more,
+ * long enough for an agent's post to give up; and one address can have thousands.
+ */
+const PRUNE_STEP = 250;
+/**
+ * How many of the oldest expired sightings a step of a prune reads to choose the addresses it
+ * takes: enough that STEP_MS, not this, ends a step.
+ */
+const PRUNE_SEEDS = 256;
+/** The pages of the search index one step of a prune's merge writes (FTS5 'merge'): about 2 MB. */
+const MERGE_STEP = 500;
+/**
+ * How a prune, or upkeep, paces its steps. Once it has worked this long since it last rested (about
+ * eight steps, or fewer when one copies the log into the store), it rests PRUNE_REST_MS, the longest
+ * SQLite's busy handler sleeps between tries, so a program waiting to write gets its turn within
+ * about a third of a second. While the log is copied the store isn't held either. Resting as long as
+ * it had worked, a prune of 150,000 made-up sightings took twice as long, and posts sent during it
+ * got in no sooner (35 ms).
+ */
+const PRUNE_HOLD_MS = 250;
+const PRUNE_REST_MS = 100;
+
+function pruneRest(heldMs: number): number {
+  return heldMs < PRUNE_HOLD_MS ? 0 : PRUNE_REST_MS;
+}
+/**
+ * The pages of log (4 KB each) a whole prune or whole upkeep lets build up before SQLite copies
+ * them into the store, which it otherwise does after any commit that leaves 1000
+ * (wal_autocheckpoint). A step writes a few thousand, and Apple's SQLite, which Bun uses on macOS,
+ * ends every copy with a flush of the drive's whole cache (checkpoint_fullfsync): 50 to 700 ms each
+ * on a busy Mac. Copying after every step, a prune of 150,000 made-up sightings spent 52 of its 60 s
+ * there; copying at 16,000 pages, about every fifth step, it took 15 s and the log grew to 78 MB.
+ */
+const LONG_WORK_LOG_PAGES = 16_000;
+/** The most one step of upkeep (`LinksStore.upkeep`) takes of each kind; STEP_MS mostly ends it first. */
+const UPKEEP_STEP = { tiers: 2000, links: 500, state: 500, threads: 500, search: 2000 } as const;
+
+/**
+ * Take `items` in order until they run out or `ms` has gone (a step's time, STEP_MS). Returns how
+ * many were taken, and whether that was the last of them: every one taken, and fewer came than a
+ * step asks for.
+ */
+function takeFor<T>(items: T[], limit: number, ms: number, take: (item: T) => void): { taken: number; done: boolean } {
+  const started = performance.now();
+  let taken = 0;
+  for (const item of items) {
+    take(item);
+    taken++;
+    if (performance.now() - started >= ms) break;
+  }
+  return { taken, done: taken === items.length && items.length < limit };
+}
+/**
+ * How long a program that opens the store spends on upkeep it finds waiting (one step more at most).
+ * A small store's upkeep ends within it; a big store's goes on in the helper beside its rounds, and
+ * in each program that opens the store meanwhile, so none of them waits long for it.
+ */
+const UPKEEP_AT_OPEN_MS = 100;
+
+/**
+ * Deriving again under way, after the rules or the owner's settings changed: for which, at which
+ * phase, and the last sighting, address or thread done in it.
+ */
+interface DeriveProgress {
+  rules: string;
+  phase: "tiers" | "links" | "state" | "threads";
+  after: number | string;
+}
+
+/**
+ * The search index being built again: for which version, up to which sighting (null until the old
+ * index is dropped; later sightings went in as they were added) and the last sighting put in.
+ */
+interface ReindexProgress {
+  version: string;
+  until: number | null;
+  after: number;
+}
 /**
  * How often pruning also merges the search index. FTS5 keeps a deleted row's words until a merge
  * reaches its oldest segment, so without this the index would grow with everything pruned.
@@ -441,6 +530,9 @@ export class LinksStore {
   readonly device: { id: string; name: string };
   readonly clock: Clock;
   readonly retention: Retention;
+  private readonly stepMs: number;
+  /** Whole prunes and upkeep under way on this connection (`longWork`), and the log size it copied at before them. */
+  private readonly longWorks = { running: 0, pages: 1000 };
   readonly now: () => Date;
   /** Opened to read only (StoreOptions.readOnly). */
   readonly readOnly: boolean;
@@ -448,11 +540,17 @@ export class LinksStore {
   readonly schema: number;
   /** Posts and notes, and their files. */
   readonly posts: PostStore;
+  /** What links, their state and tiers are derived with here (`rulesVersion`). */
+  private readonly rules: string;
+  /** What a search index built here is built with (`searchIndexVersion`). */
+  private searchVersion = "";
 
   constructor(path: string, readonly owner: Owner, options: StoreOptions = {}) {
     this.retention = { ...DEFAULT_RETENTION, ...options.retention };
+    this.stepMs = options.stepMs ?? STEP_MS;
     this.now = options.now ?? (() => new Date());
     this.readOnly = !!options.readOnly;
+    this.rules = rulesVersion(owner);
     this.posts = new PostStore(this, options.filesDir ?? (path === ":memory:" ? null : join(dirname(path), `${basename(path).replace(/\.[^.]*$/, "")}-posts`)));
     if (options.readOnly) {
       const opened = openStoreToRead(path, { migrations: MIGRATIONS });
@@ -484,9 +582,9 @@ export class LinksStore {
       this.clock = new Clock(device.id);
       const latest = this.db.query("SELECT max(stamp) AS s FROM marks").get() as { s: string | null };
       if (latest.s) this.clock.observe(latest.s);
-      if (this.metaValue("rules") !== rulesVersion(this.owner)) this.rebuildDerived();
-      if (this.db.query("SELECT 1 FROM sightings WHERE tier IS NULL LIMIT 1").get()) write(this.db, () => this.assignTiers());
-      if (this.metaValue("search_index") !== searchIndexVersion(this.db)) write(this.db, () => reindexSearch(this.db));
+      this.searchVersion = searchIndexVersion(this.db);
+      this.startUpkeep();
+      this.drive(this.upkeepSteps(), { budgetMs: options.upkeepAtOpenMs ?? UPKEEP_AT_OPEN_MS, rest: false });
     } catch (error) {
       this.db.close();
       throw error;
@@ -498,13 +596,6 @@ export class LinksStore {
   }
 
   // ---- writing sightings ----
-
-  /** Give every sighting without a tier its tier. */
-  private assignTiers(): void {
-    const rows = this.db.query("SELECT rowid, url, relation, by_json, secret FROM sightings WHERE tier IS NULL").all() as { rowid: number; url: string; relation: Relation; by_json: string; secret: number }[];
-    const update = this.db.query("UPDATE sightings SET tier = ? WHERE rowid = ?");
-    for (const r of rows) update.run(tier({ url: r.url, relation: r.relation, by: JSON.parse(r.by_json), secret: !!r.secret }, this.owner), r.rowid);
-  }
 
   /** Add a sighting unless it is already stored, or, given `now`, already past its retention. */
   private insertSighting(s: Sighting, now?: Date): boolean {
@@ -565,64 +656,414 @@ export class LinksStore {
 
   // ---- retention ----
 
-  /** Remove sightings past their tier's window. `dryRun` reports the same counts and changes nothing. */
+  /**
+   * Remove sightings past their tier's window. `dryRun` reports the same counts and changes nothing
+   * but upkeep, which a prune needs done first. The work goes in steps (`pruneSteps`), resting
+   * between them, so another program that writes, such as an agent's `post`, waits a step at most
+   * rather than the whole prune.
+   */
   prune(options: { now?: Date; dryRun?: boolean } = {}): PruneResult {
     const now = options.now ?? this.now();
-    const r = this.retention;
-    let result: PruneResult;
-    let folders: string[];
-    this.db.exec("BEGIN IMMEDIATE");
+    if (options.dryRun) this.drive(this.upkeepSteps());
+    return this.drive(this.pruneSteps(now, options.dryRun ?? false))!;
+  }
+
+  /**
+   * The same prune resting with `Bun.sleep`, so a program goes on with its other work between steps,
+   * as the helper behind the panel does, and the rests last as long as asked: in a program macOS
+   * runs in the background, as it runs agents' commands, `Bun.sleepSync` slept 245 ms when asked for
+   * 100. Returns null, leaving the rest of the prune to the next one, when `stopped` says so between
+   * steps or once `budgetMs` has passed.
+   */
+  pruneGently(options: { now?: Date; stopped?: () => boolean; budgetMs?: number } = {}): Promise<PruneResult | null> {
+    return this.driveGently(this.pruneSteps(options.now ?? this.now(), false), options);
+  }
+
+  /** Whether `tendGently` has anything to do. */
+  tendDue(): boolean {
+    return !this.readOnly && (this.pruneDue() || this.upkeepDue());
+  }
+
+  /**
+   * Upkeep that is waiting, then a prune if the last was more than an hour ago, as `pruneGently`
+   * goes: the helper calls this beside its rounds, and indexing after every pass. Gives the prune's
+   * counts when one ran to its end. Given `budgetMs`, it stops once that has passed and leaves the
+   * rest for next time.
+   */
+  async tendGently(options: { stopped?: () => boolean; budgetMs?: number } = {}): Promise<PruneResult | null> {
+    if (this.pruneDue()) return this.pruneGently({ ...options, now: this.now() });
+    await this.driveGently(this.upkeepSteps(), options);
+    return null;
+  }
+
+  private pruneDue(): boolean {
+    const now = this.now();
+    const last = this.metaValue("pruned_at");
+    return !(last && now.getTime() - Date.parse(last) < PRUNE_EVERY_MS && Date.parse(last) <= now.getTime());
+  }
+
+  /**
+   * Take steps, each its own transaction, until they end, resting between them as `pruneRest` says
+   * unless `rest` is false. Once `budgetMs` has passed it stops, leaving the rest (null). Work taken
+   * to its end lets the log grow while it runs (`longWork`). The rests are `Bun.sleepSync`, which can
+   * last twice as long as asked (`pruneGently`), so programs take whole prunes through `driveGently`.
+   */
+  private drive<T>(steps: Generator<void, T, void>, options: { budgetMs?: number; rest?: boolean } = {}): T | null {
+    const started = performance.now();
+    const end = options.budgetMs === undefined ? this.longWork() : undefined;
+    let held = 0;
     try {
-      const before = (this.db.query("SELECT count(*) AS n FROM links").get() as { n: number }).n;
-      const gone = this.db
-        .query("SELECT rowid, key, url, label, note, context FROM sightings WHERE (tier = 'work' AND at < ?) OR (tier = 'research' AND at < ?)")
-        .all(cutoff(now, r.workDays), cutoff(now, r.researchDays)) as { rowid: number; key: string; url: string; label: string | null; note: string | null; context: string | null }[];
-      const dropSighting = this.db.query("DELETE FROM sightings WHERE rowid = ?");
-      const dropSightingText = this.db.query("INSERT INTO sightings_fts (sightings_fts, rowid, title, address, context) VALUES ('delete', ?, ?, ?, ?)");
-      for (const g of gone) {
-        dropSighting.run(g.rowid);
-        dropSightingText.run(g.rowid, ...searchText(g));
-      }
-      for (const key of new Set(gone.map((g) => g.key))) this.recompute(key);
-      if (gone.length && !options.dryRun) {
-        const last = Date.parse(this.metaValue("compacted_at") ?? "");
-        if (!(now.getTime() - last < COMPACT_EVERY_MS && last <= now.getTime())) {
-          this.db.exec("INSERT INTO sightings_fts (sightings_fts) VALUES ('optimize')");
-          this.setMeta("compacted_at", now.toISOString());
+      for (;;) {
+        const t = performance.now();
+        const step = steps.next();
+        if (step.done) return step.value;
+        held += performance.now() - t;
+        if (performance.now() - started >= (options.budgetMs ?? Infinity)) {
+          steps.return(undefined as never);
+          return null;
+        }
+        const rest = options.rest === false ? 0 : pruneRest(held);
+        if (rest) {
+          Bun.sleepSync(rest);
+          held = 0;
         }
       }
-      const after = (this.db.query("SELECT count(*) AS n FROM links").get() as { n: number }).n;
-      // A search someone judged stays, as a test case for ranking changes; the rest go with research.
-      const searches = this.db
-        .query("DELETE FROM searches WHERE at < ? AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.search = searches.id)")
-        .run(cutoff(now, r.researchDays)).changes;
-      const posts = this.posts.prune(now);
-      if (!options.dryRun) this.setMeta("pruned_at", now.toISOString());
-      this.db.exec(options.dryRun ? "ROLLBACK" : "COMMIT");
-      result = { sightings: gone.length, links: before - after, searches, posts: posts.posts, postFiles: posts.files, postBytes: posts.bytes, uses: posts.uses };
-      folders = posts.folders;
+    } finally {
+      end?.();
+    }
+  }
+
+  /**
+   * `drive` for a program with other work to do, resting with `Bun.sleep`. It stops between steps
+   * when `stopped` says so, or once `budgetMs` has passed (null).
+   */
+  private async driveGently<T>(steps: Generator<void, T, void>, options: { stopped?: () => boolean; budgetMs?: number } = {}): Promise<T | null> {
+    const started = performance.now();
+    const end = options.budgetMs === undefined ? this.longWork() : undefined;
+    let held = 0;
+    try {
+      for (;;) {
+        const t = performance.now();
+        const step = steps.next();
+        if (step.done) return step.value;
+        held += performance.now() - t;
+        if (performance.now() - started >= (options.budgetMs ?? Infinity)) {
+          steps.return(undefined as never);
+          return null;
+        }
+        const rest = pruneRest(held);
+        if (rest) held = 0;
+        // Without a rest too, so the program answers what came in meanwhile.
+        await Bun.sleep(rest);
+        if (options.stopped?.()) {
+          steps.return(undefined as never);
+          return null;
+        }
+      }
+    } finally {
+      end?.();
+    }
+  }
+
+  /**
+   * Let the log grow to LONG_WORK_LOG_PAGES while stepped work runs to its end, and copy it into the
+   * store once the last such work on this connection ends or stops. Returns what ends it.
+   */
+  private longWork(): () => void {
+    if (this.readOnly) return () => {};
+    if (this.longWorks.running++ === 0) {
+      this.longWorks.pages = (this.db.query("PRAGMA wal_autocheckpoint").get() as { wal_autocheckpoint: number }).wal_autocheckpoint;
+      this.db.exec(`PRAGMA wal_autocheckpoint = ${LONG_WORK_LOG_PAGES}`);
+    }
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      if (--this.longWorks.running > 0) return;
+      try {
+        this.db.exec(`PRAGMA wal_autocheckpoint = ${this.longWorks.pages}`);
+        this.db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+      } catch {
+        // Closed meanwhile: SQLite copies the log when the store is next written or closed.
+      }
+    };
+  }
+
+  // ---- upkeep ----
+  //
+  // What the store derives from its sightings, posts and marks (links, their state, threads, each
+  // sighting's tier) is derived again when the rules or the owner's settings change, and the search
+  // index is built again when the words it was built with may have changed (RULES, SEARCH_INDEX).
+  // On a big store that takes seconds, so it goes in steps of about 25 ms, each its own transaction,
+  // with how far it got kept in the store (meta `derive` and `reindex`): a program that opens the
+  // store starts what its settings call for and spends up to 100 ms on it, the helper goes on with
+  // it beside its rounds, and a prune finishes it first. Each step finds its place again inside its
+  // transaction, so several programs can take steps in turn without doing one twice. Until it ends,
+  // views show links derived either way and search finds only what is indexed so far.
+
+  /**
+   * Start the upkeep this program's rules, owner and SQLite call for, unless the store has it or it
+   * is under way. Upkeep under way for other settings starts over for these: the program that opened
+   * the store last read the settings last.
+   */
+  private startUpkeep(): void {
+    // Progress that can't be read starts over too.
+    const derive = () => {
+      const p = this.progress<DeriveProgress>("derive");
+      return p ? p.rules !== this.rules : this.metaValue("derive") !== undefined || this.metaValue("rules") !== this.rules;
+    };
+    const reindex = () => {
+      const p = this.progress<ReindexProgress>("reindex");
+      return p ? p.version !== this.searchVersion : this.metaValue("reindex") !== undefined || this.metaValue("search_index") !== this.searchVersion;
+    };
+    if (!derive() && !reindex()) return;
+    write(this.db, () => {
+      if (derive()) this.setMeta("derive", JSON.stringify({ rules: this.rules, phase: "tiers", after: 0 } satisfies DeriveProgress));
+      if (reindex()) this.setMeta("reindex", JSON.stringify({ version: this.searchVersion, until: null, after: 0 } satisfies ReindexProgress));
+    });
+  }
+
+  /** Whether upkeep this program can take is waiting: deriving or indexing again for its own settings, or sightings without a tier. */
+  upkeepDue(): boolean {
+    if (this.readOnly) return false;
+    return (
+      this.progress<DeriveProgress>("derive")?.rules === this.rules ||
+      this.progress<ReindexProgress>("reindex")?.version === this.searchVersion ||
+      this.db.query("SELECT 1 FROM sightings WHERE tier IS NULL LIMIT 1").get() !== null
+    );
+  }
+
+  /**
+   * Take all the upkeep that is waiting now, resting between steps. Programs that open the store do
+   * some of it and the helper does the rest beside its rounds, so this is for tests and the command line.
+   */
+  upkeep(): void {
+    this.drive(this.upkeepSteps());
+  }
+
+  /**
+   * Derive links, their state, threads and every sighting's tier again now, as a fresh store would:
+   * for a changed owner list or a new classifier, in steps as upkeep goes.
+   */
+  rebuildDerived(): void {
+    write(this.db, () => this.setMeta("derive", JSON.stringify({ rules: this.rules, phase: "tiers", after: 0 } satisfies DeriveProgress)));
+    this.upkeep();
+  }
+
+  private *upkeepSteps(): Generator<void, void, void> {
+    while (this.upkeepDue() && this.upkeepStep()) yield;
+  }
+
+  /** One step of upkeep in its own transaction, which finds again what is waiting; false when nothing was. */
+  private upkeepStep(): boolean {
+    return write(this.db, () => this.deriveStep() || this.reindexStep() || this.tierStep());
+  }
+
+  private deriveStep(): boolean {
+    const p = this.progress<DeriveProgress>("derive");
+    if (p?.rules !== this.rules) return false;
+    const next = (phase: DeriveProgress["phase"], after: number | string): DeriveProgress => ({ rules: this.rules, phase, after });
+    let then: DeriveProgress | null;
+    if (p.phase === "tiers") {
+      const rows = this.db
+        .query("SELECT rowid, url, relation, by_json, secret, tier FROM sightings WHERE rowid > ? ORDER BY rowid LIMIT ?")
+        .all(Number(p.after), UPKEEP_STEP.tiers) as { rowid: number; url: string; relation: Relation; by_json: string; secret: number; tier: Tier | null }[];
+      const update = this.db.query("UPDATE sightings SET tier = ? WHERE rowid = ?");
+      const { taken, done } = takeFor(rows, UPKEEP_STEP.tiers, this.stepMs, (r) => {
+        const t = tier({ url: r.url, relation: r.relation, by: JSON.parse(r.by_json), secret: !!r.secret }, this.owner);
+        if (t !== r.tier) update.run(t, r.rowid);
+      });
+      then = done ? next("links", "") : next("tiers", rows[taken - 1]!.rowid);
+    } else if (p.phase === "links") {
+      const keys = this.db.query("SELECT DISTINCT key FROM sightings WHERE key > ? ORDER BY key LIMIT ?").all(String(p.after), UPKEEP_STEP.links) as { key: string }[];
+      const drop = this.db.query("DELETE FROM links WHERE key = ?");
+      const { taken, done } = takeFor(keys, UPKEEP_STEP.links, this.stepMs, ({ key }) => {
+        drop.run(key);
+        this.recompute(key);
+      });
+      if (done) {
+        this.db.exec("DELETE FROM links WHERE NOT EXISTS (SELECT 1 FROM sightings s WHERE s.key = links.key)");
+        then = next("state", "");
+      } else then = next("links", keys[taken - 1]!.key);
+    } else if (p.phase === "state") {
+      const keys = this.db.query("SELECT DISTINCT key FROM marks WHERE key > ? ORDER BY key LIMIT ?").all(String(p.after), UPKEEP_STEP.state) as { key: string }[];
+      const drop = this.db.query("DELETE FROM link_state WHERE key = ?");
+      const { taken, done } = takeFor(keys, UPKEEP_STEP.state, this.stepMs, ({ key }) => {
+        if (isPostKey(key)) drop.run(key);
+        else this.recomputeState(key);
+      });
+      if (done) {
+        this.db.exec("DELETE FROM link_state WHERE NOT EXISTS (SELECT 1 FROM marks m WHERE m.key = link_state.key)");
+        then = next("threads", "");
+      } else then = next("state", keys[taken - 1]!.key);
+    } else {
+      const threads = this.db.query("SELECT DISTINCT thread FROM posts WHERE thread > ? ORDER BY thread LIMIT ?").all(String(p.after), UPKEEP_STEP.threads) as { thread: string }[];
+      const { taken, done } = takeFor(threads, UPKEEP_STEP.threads, this.stepMs, ({ thread }) => this.posts.recomputeThread(thread));
+      if (done) {
+        this.db.exec("DELETE FROM threads WHERE NOT EXISTS (SELECT 1 FROM posts p WHERE p.thread = threads.thread)");
+        then = null;
+      } else then = next("threads", threads[taken - 1]!.thread);
+    }
+    if (then) this.setMeta("derive", JSON.stringify(then));
+    else {
+      this.db.query("DELETE FROM meta WHERE name = 'derive'").run();
+      this.setMeta("rules", this.rules);
+    }
+    return true;
+  }
+
+  private reindexStep(): boolean {
+    const p = this.progress<ReindexProgress>("reindex");
+    if (p?.version !== this.searchVersion) return false;
+    if (p.until === null) {
+      // An empty index first, in a step of its own; sightings added from now on go in as they come.
+      this.db.exec("DROP TABLE IF EXISTS sightings_fts");
+      this.db.exec(SEARCH_TABLE);
+      const until = (this.db.query("SELECT max(rowid) AS n FROM sightings").get() as { n: number | null }).n ?? 0;
+      this.setMeta("reindex", JSON.stringify({ ...p, until } satisfies ReindexProgress));
+      return true;
+    }
+    const rows = this.db
+      .query("SELECT rowid, url, label, note, context FROM sightings WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?")
+      .all(p.after, p.until, UPKEEP_STEP.search) as { rowid: number; url: string; label: string | null; note: string | null; context: string | null }[];
+    const add = this.db.query("INSERT INTO sightings_fts (rowid, title, address, context) VALUES (?, ?, ?, ?)");
+    const { taken, done } = takeFor(rows, UPKEEP_STEP.search, this.stepMs, (r) => add.run(r.rowid, ...searchText(r)));
+    if (done) {
+      this.db.query("DELETE FROM meta WHERE name = 'reindex'").run();
+      this.setMeta("search_index", this.searchVersion);
+    } else this.setMeta("reindex", JSON.stringify({ ...p, after: rows[taken - 1]!.rowid } satisfies ReindexProgress));
+    return true;
+  }
+
+  /** Give sightings without a tier their tier, as many as a step takes. */
+  private tierStep(): boolean {
+    const rows = this.db.query("SELECT rowid, url, relation, by_json, secret FROM sightings WHERE tier IS NULL LIMIT ?").all(UPKEEP_STEP.tiers) as {
+      rowid: number; url: string; relation: Relation; by_json: string; secret: number;
+    }[];
+    const update = this.db.query("UPDATE sightings SET tier = ? WHERE rowid = ?");
+    takeFor(rows, UPKEEP_STEP.tiers, this.stepMs, (r) => update.run(tier({ url: r.url, relation: r.relation, by: JSON.parse(r.by_json), secret: !!r.secret }, this.owner), r.rowid));
+    return rows.length > 0;
+  }
+
+  /**
+   * Whether every tier and the search index were made the same way, so a prune can go by the tiers
+   * and take words out of the index as they went in. Not while upkeep is under way for settings
+   * other than this program's: the programs with those settings finish it.
+   */
+  private readyToPrune(): boolean {
+    return this.metaValue("derive") === undefined && this.metaValue("reindex") === undefined && this.metaValue("search_index") === this.searchVersion;
+  }
+
+  private progress<T>(name: "derive" | "reindex"): T | null {
+    const value = this.metaValue(name);
+    if (value === undefined) return null;
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A prune as a series of steps, each its own transaction: at most PRUNE_STEP sightings go in each
+   * and their links are worked out again; then, when it is due, the search index is merged a few
+   * pages at a time; the last step takes searches and posts and records the prune. Each step finds
+   * its rows again, so rows that went meanwhile (another program pruned too) are skipped, and the
+   * links that left are counted as each one goes. A dry run takes every step in one transaction
+   * and rolls it back. Stopping between steps leaves a store as consistent as any step does: what
+   * is left goes in the next prune.
+   */
+  private *pruneSteps(now: Date, dryRun: boolean): Generator<void, PruneResult, void> {
+    // Upkeep first: a prune goes by the tiers, and takes words out of the search index as they went in.
+    if (!dryRun) yield* this.upkeepSteps();
+    if (!this.readyToPrune()) return { sightings: 0, links: 0, searches: 0, posts: 0, postFiles: 0, postBytes: 0, uses: 0, waitedFor: "upkeep" };
+    const r = this.retention;
+    const work = cutoff(now, r.workDays);
+    const research = cutoff(now, r.researchDays);
+    const latest = work > research ? work : research;
+    if (dryRun) this.db.exec("BEGIN IMMEDIATE");
+    const step = <T>(fn: () => T): T => (dryRun ? fn() : write(this.db, fn));
+    try {
+      // A step reads the oldest expired sightings from the tiers' index and takes their addresses,
+      // each with its expired sightings, so a link is worked out again once and not once a step.
+      // What a step removed is gone from the next one's read: there is no list to make first, and a
+      // prune stopped part way leaves nothing to keep track of.
+      const oldest = this.db.query(`SELECT key FROM sightings WHERE tier = ? AND at < ? ORDER BY at, rowid LIMIT ${PRUNE_SEEDS}`);
+      const expiredOf = this.db.query(
+        `SELECT rowid, url, label, note, context FROM sightings
+         WHERE key = ? AND at < ? AND ((tier = 'work' AND at < ?) OR (tier = 'research' AND at < ?)) ORDER BY at LIMIT ${PRUNE_STEP}`,
+      );
+      const dropSighting = this.db.query("DELETE FROM sightings WHERE rowid = ?");
+      const dropSightingText = this.db.query("INSERT INTO sightings_fts (sightings_fts, rowid, title, address, context) VALUES ('delete', ?, ?, ?, ?)");
+      const hasLink = this.db.query("SELECT 1 FROM links WHERE key = ?");
+      let sightings = 0;
+      let links = 0;
+      for (let first = true, done = false; !done; first = false) {
+        if (!first && !dryRun) yield;
+        done = step(() => {
+          let seeds = oldest.all("work", work) as { key: string }[];
+          if (!seeds.length) seeds = oldest.all("research", research) as { key: string }[];
+          if (!seeds.length) return true;
+          takeFor([...new Set(seeds.map((g) => g.key))], Infinity, this.stepMs, (key) => {
+            const rows = expiredOf.all(key, latest, work, research) as { rowid: number; url: string; label: string | null; note: string | null; context: string | null }[];
+            for (const g of rows) {
+              dropSighting.run(g.rowid);
+              dropSightingText.run(g.rowid, ...searchText(g));
+            }
+            sightings += rows.length;
+            const had = hasLink.get(key) !== null;
+            this.recompute(key);
+            if (had && hasLink.get(key) === null) links++;
+          });
+          return false;
+        });
+      }
+      // The search index keeps a deleted row's words until a merge reaches its oldest segment.
+      // 'merge' with a negative count starts a merge of every segment and positive counts go on
+      // with it, until a step changes fewer than two rows (the FTS5 manual): the index ends as
+      // 'optimize' leaves it, without the store held for the whole of it.
+      let compacted = false;
+      if (sightings && !dryRun) {
+        const last = Date.parse(this.metaValue("compacted_at") ?? "");
+        if (!(now.getTime() - last < COMPACT_EVERY_MS && last <= now.getTime())) {
+          const merge = this.db.query("INSERT INTO sightings_fts (sightings_fts, rank) VALUES ('merge', ?)");
+          const changes = this.db.query("SELECT total_changes() AS n");
+          for (let pages = -MERGE_STEP, n = 0; n < 10_000; pages = MERGE_STEP, n++) {
+            yield;
+            const before = (changes.get() as { n: number }).n;
+            step(() => merge.run(pages));
+            if ((changes.get() as { n: number }).n - before < 2) break;
+          }
+          compacted = true;
+        }
+      }
+      if (!dryRun) yield;
+      const last = step(() => {
+        if (compacted) this.setMeta("compacted_at", now.toISOString());
+        // A search someone judged stays, as a test case for ranking changes; the rest go with research.
+        const searches = this.db
+          .query("DELETE FROM searches WHERE at < ? AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.search = searches.id)")
+          .run(cutoff(now, r.researchDays)).changes;
+        const posts = this.posts.prune(now);
+        if (!dryRun) this.setMeta("pruned_at", now.toISOString());
+        return { searches, posts };
+      });
+      if (dryRun) this.db.exec("ROLLBACK");
+      // Files go once the rows that held them are gone. A folder that can't go now (or a crash in
+      // between) leaves one no row claims, and a later prune removes it, so this never fails the prune.
+      else {
+        try {
+          this.posts.removeFolders(last.posts.folders, now);
+        } catch {
+          // left for the next prune
+        }
+      }
+      const p = last.posts;
+      return { sightings, links, searches: last.searches, posts: p.posts, postFiles: p.files, postBytes: p.bytes, uses: p.uses };
     } catch (error) {
       if (this.db.inTransaction) this.db.exec("ROLLBACK");
       throw error;
     }
-    // Files go once the rows that held them are gone. A folder that can't go now (or a crash in
-    // between) leaves one no row claims, and a later prune removes it, so this never fails the prune.
-    if (!options.dryRun) {
-      try {
-        this.posts.removeFolders(folders, now);
-      } catch {
-        // left for the next prune
-      }
-    }
-    return result;
-  }
-
-  /** Prune if the last prune was more than an hour ago. Indexing calls this after every pass. */
-  maybePrune(): PruneResult | null {
-    const now = this.now();
-    const last = this.metaValue("pruned_at");
-    if (last && now.getTime() - Date.parse(last) < PRUNE_EVERY_MS && Date.parse(last) <= now.getTime()) return null;
-    return this.prune({ now });
   }
 
   /** A count the store keeps by name, such as how many handed-in records it has taken in. */
@@ -815,20 +1256,6 @@ export class LinksStore {
         subagentOnly ? 1 : 0, noiseReason(k, c), c.secret ? 1 : 0, c.action ? 1 : 0,
         JSON.stringify([...authors.values()].sort((a, b) => b.count - a.count)),
       );
-  }
-
-  /** Recompute every derived row, retention tier and search index, for a changed owner list or a new classifier. */
-  rebuildDerived(): void {
-    write(this.db, () => {
-      this.db.exec("UPDATE sightings SET tier = NULL");
-      this.assignTiers();
-      reindexSearch(this.db);
-      this.db.exec("DELETE FROM links; DELETE FROM link_state;");
-      for (const { key } of this.db.query("SELECT DISTINCT key FROM sightings").all() as { key: string }[]) this.recompute(key);
-      for (const { key } of this.db.query("SELECT DISTINCT key FROM marks").all() as { key: string }[]) if (!isPostKey(key)) this.recomputeState(key);
-      this.posts.rebuildThreads();
-      this.setMeta("rules", rulesVersion(this.owner));
-    });
   }
 
   // ---- reading ----

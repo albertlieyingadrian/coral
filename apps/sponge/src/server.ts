@@ -308,6 +308,10 @@ export async function serveLinks(store: LinksStore, options: ServeLinksOptions =
           events.check();
           given.onRound?.(round);
         },
+        onTended: (pruned) => {
+          events.check();
+          given.onTended?.(pruned);
+        },
       })
     : null;
   return {

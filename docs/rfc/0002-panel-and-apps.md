@@ -241,7 +241,7 @@ The contract and the runtime are in this repository, with [examples/checklist](.
 | When | Budget | Checked by |
 |---|---|---|
 | Sponge never used | no process, no web view, and a watch on four folders at most, none on what is under them | a host test |
-| the helper is idle | no CPU between events, under 60 MB | measured on a made-up history |
+| the helper is idle | no CPU between events, and under 60 MB of footprint, the memory Activity Monitor shows (22 to 29 MB, also just after a catch-up prune or a rebuild, while RSS stays up to 190 MB for about a minute) | measured on a made-up history and a 160 MB made-up store |
 | a transcript changes | indexed within 5 s, reading only what changed; within 60 s for one quiet for 15 minutes whose event was lost | a test |
 | a post arrives | in the list and in the count within 1 s | a test |
 | the panel is shown and nothing is new | under 2 ms of main-thread time in 30 s (1.1 ms today) | the host's probe |
@@ -249,11 +249,25 @@ The contract and the runtime are in this repository, with [examples/checklist](.
 | `brief` | under 100 ms on a 60 MB store | a test |
 | For you | under 100 ms on a 160 MB store (27 ms) | a test |
 | the store | rows under 60 MB, files under 500 MB | `report` |
+| a program opens the store with a prune or upkeep due | its first line within 1 s: it spends at most 100 ms on upkeep (51 ms with a prune of 150,000 sightings due, 163 ms with every link to derive again) | measured on a 160 MB made-up store |
+| a prune or upkeep runs | steps of about 30 ms (the median; 228 ms at most), a 100 ms rest after each quarter second of work, a post sent meanwhile in within 1 s (87 to 149 ms), and the panel's list within 300 ms (223 ms at most) | measured on a 160 MB made-up store |
+| a prune catches up on weeks | 150,000 sightings in under 30 s (18.7 s from the command line, 19.6 s in the helper), under 150 MB at its peak (102 and 126 MB) | measured on a 160 MB made-up store |
 | an app's tab opens | its page shows within 300 ms (its data arrives 55 ms into a cold load, 8 to 14 ms warm) | the browser's own timings, on the release build |
 | `oh-sponge app call` | under 200 ms (95 to 148 ms) | measured on the release build |
 | an app is open | under 150 MB at its peak (90 to 94 MB over 200 writes in a row), under 80 MB once settled (46 MB), and no timers of its own between calls | measured on the example, on the release build |
 
 For you is three queries, and each reads only covering indexes. Keeps coming up has an index of its own, over agents' sends outside subagents.
+
+A prune, and upkeep after new rules, settings or SQLite, go in steps, each its own transaction, so nobody waits on the store for long. Before, a prune of weeks was one transaction: on the same store at a load of 2 it held everyone for 5 s and peaked at 459 MB, and at a load of 25 an agent's post gave up after 10 s.
+
+- A step takes rows for 20 ms, then works out what they touched and commits. A prune takes addresses with their expired sightings, so each link is worked out again once rather than once a step.
+- After each quarter second of work it rests 100 ms, the longest SQLite's busy handler sleeps between tries. The helper also answers whatever came in after every step.
+- While a whole prune or upkeep runs, the write-ahead log grows to 64 MB before it is copied into the store, and it is copied when the work ends. Apple's SQLite ends every copy with a flush of the drive's whole cache, and copying after every step took 52 of a 60 s prune. A post that lands while the log is large copies it, which is why posts took 87 to 149 ms during a prune rather than 35.
+- Programs rest with `Bun.sleep`. In a program macOS runs in the background, as it runs agents' commands, `Bun.sleepSync` slept 245 ms when asked for 100.
+
+About one step in seven ends by copying the log into the store, which takes 50 to 200 ms more. The store isn't held while it does, but the helper answers only after it. The step that drops the old search index before it is built again takes about 120 ms.
+
+Each program reads the owner's settings (`~/.config/oh/sponge.json`) when it opens the store. After that file is edited, the helper keeps the settings it started with until it starts again, and can't go on with upkeep that a program with the new settings began. Until then that upkeep goes on only in the programs that open the store, 100 ms each, and the helper's prunes wait for it. Reading the file again when it changes would close this.
 
 The 20-second and 30-second polls are gone. The helper watches each transcript folder with everything under it, each drop folder, and the store's write-ahead log, which every other program's write appends to. The page keeps one event stream open while it is visible. The stream opens with how many posts are new, then sends each change with that count again. Posts reach it at once and new links at most every 5 seconds. While the person is scrolled down or has a row open, changes wait behind a button ("Show what's new" on For you), except within 6 seconds of the page's own write, whose echo reads again in place. A page shown again after being hidden reads again the same way.
 

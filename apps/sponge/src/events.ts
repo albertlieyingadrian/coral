@@ -81,6 +81,8 @@ interface Signature {
   uses: number;
   pruned: string;
   seen: string;
+  /** What links and the search index were last derived with, which changes when upkeep ends. */
+  derived: string;
 }
 
 type Listener<T> = (value: T) => void;
@@ -136,8 +138,9 @@ export class StoreEvents {
     this.counters = counters;
     const before = this.signature;
     const now = (this.signature = this.readSignature());
-    let links = now.sightings !== before.sightings || now.marks !== before.marks || now.pruned !== before.pruned;
-    let posts = now.posts !== before.posts || now.marks !== before.marks || now.pruned !== before.pruned || now.seen !== before.seen;
+    const derived = now.derived !== before.derived;
+    let links = now.sightings !== before.sightings || now.marks !== before.marks || now.pruned !== before.pruned || derived;
+    let posts = now.posts !== before.posts || now.marks !== before.marks || now.pruned !== before.pruned || now.seen !== before.seen || derived;
     // A session read posts or asked for a tab: no list changes.
     const used = now.uses !== before.uses;
     if (used) this.requests(now.uses);
@@ -202,10 +205,11 @@ export class StoreEvents {
       .query(
         `SELECT (SELECT max(rowid) FROM sightings) AS sightings, (SELECT max(rowid) FROM posts) AS posts, (SELECT max(rowid) FROM marks) AS marks,
                 (SELECT max(rowid) FROM uses) AS uses, (SELECT value FROM meta WHERE name = 'pruned_at') AS pruned,
-                (SELECT value FROM meta WHERE name = 'foryou_seen') AS seen`,
+                (SELECT value FROM meta WHERE name = 'foryou_seen') AS seen,
+                coalesce((SELECT value FROM meta WHERE name = 'rules'), '') || ' ' || coalesce((SELECT value FROM meta WHERE name = 'search_index'), '') AS derived`,
       )
-      .get() as { sightings: number | null; posts: number | null; marks: number | null; uses: number | null; pruned: string | null; seen: string | null };
-    return { sightings: row.sightings ?? 0, posts: row.posts ?? 0, marks: row.marks ?? 0, uses: row.uses ?? 0, pruned: row.pruned ?? "", seen: row.seen ?? "" };
+      .get() as { sightings: number | null; posts: number | null; marks: number | null; uses: number | null; pruned: string | null; seen: string | null; derived: string };
+    return { sightings: row.sightings ?? 0, posts: row.posts ?? 0, marks: row.marks ?? 0, uses: row.uses ?? 0, pruned: row.pruned ?? "", seen: row.seen ?? "", derived: row.derived };
   }
 
   private readAttention(): Attention {
