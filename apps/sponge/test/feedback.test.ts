@@ -200,6 +200,7 @@ describe("the command", () => {
     OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"),
     OH_SPONGE_CONFIG: join(dir, "sponge.json"),
     OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts"),
+    OH_SPONGE_DROP: join(dir, "drop"),
     ...(agent ? { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cli-session" } : {}),
   });
   mkdirSync(join(dir, "transcripts"), { recursive: true });

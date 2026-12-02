@@ -2,8 +2,9 @@
  * A drop folder: where a program that may not write a store leaves a record for one that may.
  *
  * An agent's sandbox usually lets it read everywhere and write only in its working folder and
- * the temporary folders. So a sandboxed program writes each record as one small folder in a
- * temporary folder, and the next program that can write the store takes the records in.
+ * the temporary folders; Claude Code's lets it write only its own temporary folder. So a
+ * sandboxed program writes each record as one small folder in a temporary folder, and the next
+ * program that can write the store takes the records in.
  *
  * - A record appears all at once. It is written under a name that readers skip and renamed into
  *   place when complete. Each file's size and SHA-256 are in the record, so a file that was cut
@@ -17,7 +18,7 @@
  * it is acceptable, is for the app that owns the store.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** Sixteen hex characters, made where the record was written. */
@@ -72,6 +73,20 @@ function ownFolder(path: string): boolean {
   return !!st && st.isDirectory() && !st.isSymbolicLink() && st.uid === uid() && (st.mode & 0o022) === 0;
 }
 
+/**
+ * Whether a drop folder's parent may be made inside `path`: a folder whose entries nobody else
+ * can move or replace. That is a folder of this user's or root's that neither group nor others
+ * may write, or one with the sticky bit, such as /tmp, where nobody may move or remove another
+ * user's entries. A link counts only when root made it, as macOS makes /tmp a link to
+ * /private/tmp; anyone may make a link in /tmp.
+ */
+function guarded(path: string): boolean {
+  let st = lstatSync(path, { throwIfNoEntry: false });
+  if (st?.isSymbolicLink()) st = st.uid === 0 ? statSync(path, { throwIfNoEntry: false }) : undefined;
+  if (!st?.isDirectory() || (st.uid !== uid() && st.uid !== 0)) return false;
+  return (st.mode & 0o022) === 0 || (st.mode & 0o1000) !== 0;
+}
+
 let temp: string | null | undefined;
 
 /**
@@ -105,16 +120,26 @@ export function userTempFolder(env: Record<string, string | undefined> = process
 }
 
 /**
- * Where records for one store are dropped, best first: the user's own temporary folder, then
- * `/tmp`, which most sandboxes also leave writable. `key` keeps one store's records apart from
- * another's, so a test store never takes in what was meant for the real one.
+ * Where records for one store are dropped, best first:
+ *
+ * 1. the user's own temporary folder;
+ * 2. `/tmp`, which most sandboxes also leave writable;
+ * 3. Claude Code's own temporary folder, `/tmp/claude-<uid>`. Claude Code's sandbox lets a
+ *    session write only its working folder and that folder, which is TMPDIR inside the sandbox,
+ *    so a sandboxed Claude Code session can write nothing else here. Records go inside the folder
+ *    Claude Code made: nothing here makes `/tmp/claude-<uid>` itself, and one that another user
+ *    made, or made as a link, is not used (`guarded`). It is listed even before it exists, so a
+ *    program that takes records in finds it once Claude Code makes it.
+ *
+ * `key` keeps one store's records apart from another's, so a test store never takes in what was
+ * meant for the real one. `tmp` is where the shared temporary folders are; tests name another.
  */
-export function dropFolders(app: string, key: string): string[] {
+export function dropFolders(app: string, key: string, tmp = "/tmp"): string[] {
   const out: string[] = [];
   const own = userTempFolder();
   if (own) out.push(join(own, app, key));
   const id = uid();
-  if (id !== undefined) out.push(join("/tmp", `${app}-${id}`, key));
+  if (id !== undefined) out.push(join(tmp, `${app}-${id}`, key), join(tmp, `claude-${id}`, app, key));
   return out;
 }
 
@@ -134,13 +159,18 @@ function makeFolder(path: string): void {
 /**
  * Whether a drop folder can be used: a real folder that only this user can write to. With
  * `create`, a missing one is made first, and only inside a parent that passes the same test, so
- * nothing is ever made through a link someone else left in a shared folder.
+ * nothing is ever made through a link someone else left in a shared folder. A missing parent is
+ * made only inside a folder nobody else can change (`guarded`), and never along with the
+ * folders above it.
  */
 function usable(folder: string, create: boolean): boolean {
   try {
     if (create && !existsSync(folder)) {
       const parent = dirname(folder);
-      if (!existsSync(parent)) makeFolder(parent);
+      if (!existsSync(parent)) {
+        if (!guarded(dirname(parent))) return false;
+        makeFolder(parent);
+      }
       if (!ownFolder(parent)) return false;
       makeFolder(folder);
     }

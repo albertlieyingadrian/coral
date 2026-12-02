@@ -227,6 +227,61 @@ describe("where records are dropped", () => {
     expect(new Set(folders).size).toBe(folders.length);
   });
 
+  test("Claude Code's own temporary folder comes last, and a sandboxed session's record lands there", () => {
+    const tmp = fresh();
+    const id = process.getuid!();
+    const shared = join(tmp, `coral-test-${id}`, "k1");
+    const claude = join(tmp, `claude-${id}`, "coral-test", "k1");
+    const folders = dropFolders("coral-test", "k1", tmp);
+    expect(folders.slice(-2)).toEqual([shared, claude]);
+    // In Claude Code's sandbox only its own temporary folder can be written. Here a file stands
+    // where the shared folder's parent goes, and Claude Code has made its folder.
+    writeFileSync(join(tmp, `coral-test-${id}`), "blocked");
+    mkdirSync(join(tmp, `claude-${id}`), { mode: 0o700 });
+    expect(putRecord([shared, claude], ID, { n: 1 })).toBe(join(claude, ID));
+    expect(pendingRecords([shared, claude]).map((r) => r.id)).toEqual([ID]);
+  });
+
+  asUser("nothing makes Claude Code's folder, and one that someone else could change is not used", () => {
+    const id = process.getuid!();
+    const last = (tmp: string) => dropFolders("coral-test", "k1", tmp).at(-1)!;
+    // Not there yet: Claude Code hasn't run, and nothing here makes its folder.
+    const missing = fresh();
+    expect(() => putRecord([last(missing)], ID, { n: 1 })).toThrow(DropUnavailableError);
+    expect(existsSync(join(missing, `claude-${id}`))).toBe(false);
+    // Writable by others without the sticky bit: anyone could swap what is made in it.
+    const open = fresh();
+    mkdirSync(join(open, `claude-${id}`), { mode: 0o700 });
+    chmodSync(join(open, `claude-${id}`), 0o777);
+    expect(() => putRecord([last(open)], ID, { n: 1 })).toThrow(DropUnavailableError);
+    expect(readdirSync(join(open, `claude-${id}`))).toEqual([]);
+    // A link, which anyone may leave in /tmp: nothing is made through it.
+    const linked = fresh();
+    const target = join(fresh(), "target");
+    mkdirSync(target, { mode: 0o700 });
+    symlinkSync(target, join(linked, `claude-${id}`));
+    expect(() => putRecord([last(linked)], ID, { n: 1 })).toThrow(DropUnavailableError);
+    expect(readdirSync(target)).toEqual([]);
+    // With the sticky bit, as /tmp has, nobody may move another user's entries, so it is used.
+    // Bun's chmodSync leaves the sticky bit out (1.3.14), so the system's chmod sets it.
+    const sticky = fresh();
+    mkdirSync(join(sticky, `claude-${id}`), { mode: 0o700 });
+    expect(Bun.spawnSync(["chmod", "1777", join(sticky, `claude-${id}`)]).exitCode).toBe(0);
+    expect(putRecord([last(sticky)], ID, { n: 1 })).toBe(join(last(sticky), ID));
+  });
+
+  asUser("the shared temporary folder is used, though on macOS /tmp is a link to /private/tmp", () => {
+    const app = `coral-test-${process.pid}`;
+    const parent = join("/tmp", `${app}-${process.getuid!()}`);
+    try {
+      const shared = join(parent, "k1");
+      expect(dropFolders(app, "k1")).toContain(shared);
+      expect(putRecord([shared], ID, { n: 1 })).toBe(join(shared, ID));
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   asUser("the user's own temporary folder is a real folder nobody else can write to", () => {
     const own = userTempFolder();
     if (own === null) return; // a system without one: /tmp is used

@@ -7,8 +7,9 @@ const ROOT = join(import.meta.dir, "..", "..", "..");
 const dir = tempDir("sponge-compile-");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const outfile = join(dir, "oh-sponge");
-// No Bun on PATH and no source next to it: only what the program carries.
-const env = { PATH: "/usr/bin:/bin", HOME: join(dir, "home"), OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"), OH_SPONGE_CONFIG: join(dir, "none.json"), OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts") };
+// No Bun on PATH and no source next to it: only what the program carries. Its own drop folder, so
+// `serve` makes none in this Mac's temporary folders, Claude Code's included.
+const env = { PATH: "/usr/bin:/bin", HOME: join(dir, "home"), OH_SPONGE_DB: join(dir, "store", "sponge.sqlite"), OH_SPONGE_CONFIG: join(dir, "none.json"), OH_SPONGE_TRANSCRIPTS: join(dir, "transcripts"), OH_SPONGE_DROP: join(dir, "drop") };
 let built = false;
 
 /** The command OH's release runs, once, in a process of its own. Inside `bun test`, Bun 1.3.14's Bun.build run from this folder can't resolve React from packages/coral, though the same build works in its own process. */

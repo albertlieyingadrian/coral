@@ -83,7 +83,7 @@ oh-sponge note "The release job reads the site from main when it publishes, not 
 Every write takes one of two roads, and the command picks:
 
 1. **Direct**, when the session can open the store for writing.
-2. **The drop folder**, when it cannot. The command writes the record, with any files, as one folder in the per-user temporary folder and renames it into place. The next `oh-sponge` that opens the store for writing takes the drop folder in: it checks each record against the same limits and scrubbing, applies it once (the record carries its id) and deletes the folder.
+2. **The drop folder**, when it cannot. The command writes the record, with any files, as one folder in a temporary folder and renames it into place: the per-user temporary folder, else `/tmp`, else `/tmp/claude-<uid>`. Claude Code's sandbox lets a session write only its working folder and that last one, its own temporary folder, so Sponge uses it only once Claude Code has made it and only when it belongs to the person alone. The next `oh-sponge` that opens the store for writing takes the drop folder in: it checks each record against the same limits and scrubbing, applies it once (the record carries its id) and deletes the folder.
 
 Reads from a sandbox open the store read-only and never create or change a file. A search made that way is recorded through the drop folder, so the trial counts it. In Codex's read-only mode nothing is writable; the command then says which approval the agent needs.
 
@@ -238,7 +238,7 @@ The contract and the runtime are in this repository, with [examples/checklist](.
 
 | When | Budget | Checked by |
 |---|---|---|
-| Sponge never used | no process, no web view, and a watch on three folders at most, none on what is under them | a host test |
+| Sponge never used | no process, no web view, and a watch on four folders at most, none on what is under them | a host test |
 | the helper is idle | no CPU between events, under 60 MB | measured on a made-up history |
 | a transcript changes | indexed within 5 s, reading only what changed; within 60 s for one quiet for 15 minutes whose event was lost | a test |
 | a post arrives | in the list and in the count within 1 s | a test |
