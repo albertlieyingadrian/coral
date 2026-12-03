@@ -29,13 +29,16 @@ function char(code: number): string {
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
 }
 
+/** Navigation destinations understood by OH. */
+const ohLink = /^oh-computer:\/\/(?:((?:board|sponge)\/post\/(?:[0-9a-f]{16}|n[0-9a-f]{15}))|workspace\/(?:agents|activity|settings|devices|board)|session\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/[a-zA-Z0-9_-]{1,128}\/[1-9][0-9]{0,18})$/;
+
 /** Whether an address may stay: relative, or a scheme this kind of attribute allows. */
 export function safeAddress(value: string, picture: boolean): boolean {
   const plain = decodeEntities(value).replace(/[\u0000- \u007f-\u009f]/g, "").toLowerCase();
   const scheme = /^([a-z][a-z0-9+.-]*):/.exec(plain)?.[1];
   if (!scheme) return true;
   if (picture) return scheme === "http" || scheme === "https" || plain.startsWith("data:image/");
-  return scheme === "http" || scheme === "https" || scheme === "mailto";
+  return scheme === "http" || scheme === "https" || scheme === "mailto" || ohLink.test(decodeEntities(value));
 }
 
 function allowed(tag: string, name: string, value: string): boolean {
@@ -96,7 +99,7 @@ export function cleanHtml(html: string, snippet = false): string {
         for (const [name, value] of [...el.attributes]) {
           if (snippet && name === "href" && tag === "a") {
             const address = decodeEntities(value);
-            if (!/^https?:\/\/[^\s]+$/i.test(address) && !/^oh-computer:\/\/(?:board|sponge)\/post\/(?:[0-9a-f]{16}|n[0-9a-f]{15})$/.test(address)) {
+            if (!/^https?:\/\/[^\s]+$/i.test(address) && !ohLink.test(address)) {
               el.removeAttribute(name);
             }
           } else if (!allowed(tag, name.toLowerCase(), value) || (snippet && name === "id")) {

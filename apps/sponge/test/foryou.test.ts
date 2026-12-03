@@ -68,6 +68,8 @@ const titles = (items: { title: string }[]) => items.map((i) => i.title);
 
 test("Board excerpts format links without loading images or retaining unsafe destinations", () => {
   const html = snippetMarkdown("**Result** [report](https://example.org/report) ![chart](https://example.org/chart.png) [bad](javascript:alert(1))");
+  expect(snippetMarkdown("[open](oh-computer://workspace/settings)")).toContain('href="oh-computer://workspace/settings"');
+  expect(snippetMarkdown("[unknown](oh-computer://workspace/delete)")).not.toContain("href=");
   expect(html).toContain("<strong>Result</strong>");
   expect(html).toContain('href="https://example.org/report"');
   expect(html).toContain("chart");

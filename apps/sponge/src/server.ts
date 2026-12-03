@@ -1,3 +1,4 @@
+import { postPreview } from "./post-preview.ts";
 import { json, serveLocal, type Assets, type CallContext, type Served } from "@hraness/coral/serve";
 import { buildUi } from "./build.ts";
 import { nudgeBoard } from "./board-wake.ts";
@@ -176,6 +177,12 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
       const b = await body(request);
       if (typeof b.through !== "string" || Number.isNaN(Date.parse(b.through))) return json({ error: "through is not a time" }, 400);
       return json({ seen: store.markForYouSeen(new Date(b.through)) });
+    }
+    if (request.method === "GET" && path === "/api/post-preview") {
+      const thread = url.searchParams.get("thread") ?? "";
+      const post = /^(?:[0-9a-f]{16}|n[0-9a-f]{15})$/.test(thread) ? store.posts.view(thread) : null;
+      if (!post || post.kind === "note") return json({ error: "There is no such post." }, 404);
+      return json(await postPreview(post, store.posts.folderOf({ id: post.id, files_here: Number(post.filesHere) })));
     }
     // One post's newest version, for OH: a tab keeps the post's thread and asks for its address each
     // time it loads, since the file viewer's addresses change when Board starts again.

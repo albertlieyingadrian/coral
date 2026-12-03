@@ -264,6 +264,29 @@ describe("where a post opens", () => {
 });
 
 describe("the page's view of a post", () => {
+  test("preview reads the posted entry without opening it or handing out the viewer address", async () => {
+    const store = storeIn();
+    const id = put(store, REPORT);
+    const api = linksApi(store);
+    const url = new URL("http://127.0.0.1:9/api/post-preview?thread=" + id);
+    const response = await api(new Request(url), url.pathname, url);
+    expect(await response!.json()).toEqual({
+      title: "Coverage by package", kind: "file", summary: "", excerpt: "Three packages fell under 80%.",
+      files: REPORT.slice(0, 3).map(f => f.path), fileCount: REPORT.length,
+    });
+    expect(store.posts.view(id)?.openedAt).toBeNull();
+    store.close();
+  });
+
+  test("clipping an excerpt preserves valid Unicode for native readers", async () => {
+    const store = storeIn();
+    const id = put(store, [asFile("notes.txt", bytes("a".repeat(419) + "🙂"))]);
+    const url = new URL("http://127.0.0.1:9/api/post-preview?thread=" + id);
+    const response = await linksApi(store)(new Request(url), url.pathname, url);
+    expect((await response!.json() as { excerpt: string }).excerpt).toBe("a".repeat(419));
+    store.close();
+  });
+
   test("a file post says where it opens and where its files are; others don't", async () => {
     const store = storeIn();
     const viewer = viewerOf(store);
