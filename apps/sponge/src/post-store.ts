@@ -19,10 +19,12 @@ import { parse as parseStamp } from "@hraness/coral/hlc";
 import { write } from "@hraness/coral/sqlite";
 import {
   POST_NAME,
+  LINK_SHARE_SCHEMA,
   PostError,
   checkPost,
   credentialIn,
   linkedThread,
+  postLinkKey,
   threadOf,
   type PostFile,
   type PostInput,
@@ -31,6 +33,7 @@ import {
   type PostRow,
   type PostView,
 } from "./posts.ts";
+import { sharedUrl } from "./board-records.ts";
 import { cutoff } from "./retention.ts";
 import type { PanelAction } from "./records.ts";
 import { nudgeBoard } from "./board-wake.ts";
@@ -41,6 +44,15 @@ import type { Principal } from "./types.ts";
 /** The key a thread's marks are kept under, beside links' marks. A link's key is an address, so the two never meet. */
 export const postKey = (thread: string) => `post:${thread}`;
 export const isPostKey = (key: string) => key.startsWith("post:");
+
+/** A repeat share keeps the opened state of its address. */
+export function newLinkCard(schema: number): string {
+  if (schema < LINK_SHARE_SCHEMA) return "1";
+  return `(p.link_key IS NULL OR NOT EXISTS (
+    SELECT 1 FROM posts newer JOIN threads other ON other.thread=newer.thread AND other.latest=newer.id
+    WHERE newer.link_key=p.link_key AND (other.opened_at IS NOT NULL OR (other.archived=0 AND (newer.at,newer.id) > (p.at,p.id)))
+  ))`;
+}
 
 /** A folder no row claims is removed once it is this old: long enough for any write in progress. */
 const ORPHAN_MS = 36e5;
@@ -92,6 +104,8 @@ export interface Use {
   post?: string;
   shown?: number;
 }
+
+type LinkShare = Pick<PostRow, "id" | "at" | "why" | "by_json" | "device" | "place">;
 
 const DAY = 864e5;
 
@@ -156,19 +170,21 @@ export class PostStore {
         this.db
           .query(
             `INSERT INTO posts (id, thread, kind, at, title, why, url, body, name, scope, place, folder, files, entry, bytes, open,
-               by_kind, by_json, session, oh_session, device, source, files_here)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               by_kind, by_json, session, oh_session, device, source, files_here, link_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             p.id, thread, p.kind, p.at, p.title, p.why ?? null, p.url ?? null, p.body ?? null, p.name ?? null, p.scope, p.place ?? null,
             p.folder ?? null, p.files ? JSON.stringify(p.files) : null, p.entry ?? null, (p.files ?? []).reduce((n, f) => n + f.bytes, 0),
             p.open ? 1 : 0, p.by.kind, JSON.stringify(p.by), p.session ?? null, p.ohSession ?? null, this.store.device.id, source, staged ? 1 : 0,
+            postLinkKey(p.kind, p.url),
           );
         this.recomputeThread(thread);
         // `post --open` asks OH to show it, as `oh-board open` does. A copy from another device
         // asks nothing here.
         if (p.open && p.kind !== "note" && source !== "import")
-          this.recordUse({ id: p.id, at: p.at, what: "open", by: p.by, session: p.session, ohSession: p.ohSession, scope: p.scope, post: thread });
+          this.recordUse({ id: p.id, at: p.at, what: "open", by: p.by, session: p.session, ohSession: p.ohSession, scope: p.scope,
+            post: thread });
         return true;
       });
       if (created && source !== "import") nudgeBoard(this.db.filename);
@@ -272,25 +288,52 @@ export class PostStore {
     const changed = write(this.db, () => {
       if (field === "opened") {
         const last = this.db.query("SELECT value FROM marks WHERE key = ? AND field = 'opened' ORDER BY value DESC LIMIT 1").get(postKey(thread)) as { value: string } | null;
-        if (last && Math.abs(Date.parse(JSON.parse(last.value)) - Date.parse(clean as string)) < OPEN_EVERY_MS) return false;
+        if (last && Math.abs(Date.parse(JSON.parse(last.value)) - Date.parse(clean as string)) < OPEN_EVERY_MS) {
+          const addressAt = (at: string) => this.db.query("SELECT kind,url FROM posts WHERE thread=? AND at<=? ORDER BY at DESC,id DESC LIMIT 1")
+            .get(thread, at) as { kind: PostKind; url: string | null } | null;
+          const previous = addressAt(JSON.parse(last.value));
+          const current = addressAt(clean as string);
+          if (postLinkKey(previous?.kind, previous?.url) === postLinkKey(current?.kind, current?.url)) return false;
+        }
       }
       const stamp = made?.stamp ?? this.store.clock.tick();
       if (made) this.store.clock.observe(made.stamp);
-      this.db
-        .query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(made?.id ?? stamp, postKey(thread), field, JSON.stringify(clean), stamp, this.store.device.id);
-      this.recomputeThread(thread);
-      return true;
+      // Keep a public address with an archive mark so pruning its source cannot undo the archive.
+      const address = field === "archived" ? this.publicAddressAt(thread, stamp) : null;
+      const result = this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device, post_link_key) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(made?.id ?? stamp, postKey(thread), field, JSON.stringify(clean), stamp, this.store.device.id, address);
+      if (result.changes) this.recomputeThread(thread);
+      return !!result.changes;
     });
     if (changed && field !== "opened") nudgeBoard(this.db.filename);
     return changed;
   }
 
-  /** Recompute one thread from its posts and marks. The only code that writes `threads`. */
-  recomputeThread(thread: string): void {
-    const posts = this.db.query("SELECT id, kind, at, scope, name FROM posts WHERE thread = ? ORDER BY at, id").all(thread) as {
-      id: string; kind: PostKind; at: string; scope: string | null; name: string | null;
-    }[];
+  /** The post version at the time of an action gives ordinary v1 thread marks their address. */
+  private threadMarks(thread: string, address: string | null | undefined): { field: string; value: string; stamp: string }[] {
+    const ordinary = "SELECT field,value,stamp,id FROM marks WHERE key=?";
+    if (!address) return this.db.query(ordinary + " ORDER BY stamp,id").all(postKey(thread)) as ReturnType<PostStore["threadMarks"]>;
+    return this.db.query(`
+      ${ordinary} AND field IN ('title','pinned')
+      UNION ALL
+      SELECT field,value,stamp,id FROM marks WHERE post_link_key=?
+      UNION
+      SELECT m.field,m.value,m.stamp,m.id FROM (SELECT DISTINCT thread FROM posts WHERE link_key=?) share
+      JOIN marks m ON m.key='post:'||share.thread
+      WHERE m.field IN ('archived','pinned','opened') AND m.post_link_key IS NULL AND (
+        SELECT p.link_key FROM posts p WHERE p.thread=share.thread
+          AND p.at <= CASE WHEN m.field='opened' THEN json_extract(m.value,'$')
+            ELSE strftime('%Y-%m-%dT%H:%M:%fZ',CAST(substr(m.stamp,1,13) AS INTEGER)/1000.0,'unixepoch') END
+        ORDER BY p.at DESC,p.id DESC LIMIT 1
+      )=?
+      ORDER BY stamp,id`).all(postKey(thread), address, address, address) as ReturnType<PostStore["threadMarks"]>;
+  }
+
+  /** Recompute a thread and the affected shares from posts and marks. */
+  recomputeThread(thread: string, refreshShares = true): void {
+    const linkKey = this.store.schema >= LINK_SHARE_SCHEMA ? "link_key" : "NULL AS link_key";
+    const posts = this.db.query(`SELECT id, kind, at, scope, name, ${linkKey} FROM posts WHERE thread = ? ORDER BY at, id`).all(thread) as
+      Pick<PostRow, "id" | "kind" | "at" | "scope" | "name" | "link_key">[];
     if (!posts.length) {
       this.db.query("DELETE FROM threads WHERE thread = ?").run(thread);
       return;
@@ -301,7 +344,7 @@ export class PostStore {
     let pinned = false;
     let title: string | null = null;
     const opened: string[] = [];
-    for (const m of this.db.query("SELECT field, value, stamp FROM marks WHERE key = ? ORDER BY stamp").all(postKey(thread)) as { field: string; value: string; stamp: string }[]) {
+    for (const m of this.threadMarks(thread, latest.link_key)) {
       const value = JSON.parse(m.value);
       if (m.field === "archived") {
         archived = value === true;
@@ -322,12 +365,58 @@ export class PostStore {
         thread, latest.id, latest.kind, latest.scope, latest.name, posts.length, posts[0]!.at, latest.at, isArchived ? 1 : 0,
         isArchived ? new Date(archivedMs).toISOString() : null, pinned ? 1 : 0, title, opened.at(-1) ?? null, opened[0] ?? null,
       );
+
+    if (refreshShares && this.store.schema >= LINK_SHARE_SCHEMA &&
+        this.db.query("SELECT 1 FROM marks WHERE key=? AND field<>'title' LIMIT 1").get(postKey(thread))) {
+      const peers = this.db.query(`SELECT DISTINCT other.thread FROM posts origin
+        JOIN posts share ON share.link_key=origin.link_key
+        JOIN threads other ON other.latest=share.id
+        WHERE origin.thread=? AND other.thread<>?`).all(thread, thread) as { thread: string }[];
+      for (const peer of peers) this.recomputeThread(peer.thread, false);
+    }
+  }
+
+  private publicAddressAt(thread: string, stamp: string): string | null {
+    const time = parseStamp(stamp)?.ms;
+    if (time === undefined) return null;
+    const version = this.db.query("SELECT kind,url FROM posts WHERE thread=? AND at<=? ORDER BY at DESC,id DESC LIMIT 1")
+      .get(thread, new Date(time).toISOString()) as Pick<PostRow, "kind" | "url"> | null;
+    return version?.kind === "link" ? postLinkKey("link", sharedUrl(version.url)) : null;
+  }
+
+  /** Store a durable archive from a backup or a paired device. An older copy may lack its address. */
+  importArchive(mark: { id: string; key: string; value: string; stamp: string; device: string }, address: string): boolean {
+    const result = this.db.query(`INSERT INTO marks(id,key,field,value,stamp,device,post_link_key) VALUES(?,?,'archived',?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET post_link_key=excluded.post_link_key
+        WHERE marks.post_link_key IS NULL AND marks.field='archived' AND marks.key=excluded.key
+          AND marks.stamp=excluded.stamp AND marks.value=excluded.value AND marks.device=excluded.device`)
+      .run(mark.id, mark.key, mark.value, mark.stamp, mark.device, address);
+    if (!result.changes) return false;
+    this.store.clock.observe(mark.stamp);
+    this.offerArchive(mark.id);
+    return true;
+  }
+
+  /** Relay an archive even when the device no longer has its original post. */
+  private offerArchive(id: string): void {
+    if (!this.db.query("SELECT 1 FROM sqlite_master WHERE name='board_journal'").get()) return;
+    this.db.query(`INSERT OR IGNORE INTO board_marks(id,key,field,value,stamp,device)
+      SELECT id,key,field,value,stamp,device FROM marks WHERE id=? AND post_link_key IS NOT NULL`).run(id);
+    this.db.query("DELETE FROM board_journal WHERE kind='mark' AND ref=?").run(id);
+    this.db.query("INSERT INTO board_journal(kind,ref) VALUES('mark',?)").run(id);
+  }
+
+  /** Refresh known cards when a paired archive arrives on its own. */
+  refreshAddress(address: string): void {
+    const shares = this.db.query("SELECT t.thread FROM posts p JOIN threads t ON t.latest=p.id WHERE p.link_key=?")
+      .all(address) as { thread: string }[];
+    for (const share of shares) this.recomputeThread(share.thread, false);
   }
 
   /** Derive every thread again. */
   rebuildThreads(): void {
     this.db.exec("DELETE FROM threads");
-    for (const { thread } of this.db.query("SELECT DISTINCT thread FROM posts").all() as { thread: string }[]) this.recomputeThread(thread);
+    for (const { thread } of this.db.query("SELECT DISTINCT thread FROM posts").all() as { thread: string }[]) this.recomputeThread(thread, false);
   }
 
   /**
@@ -353,8 +442,20 @@ export class PostStore {
     const leaving = this.db
       .query("SELECT thread FROM threads WHERE pinned = 0 AND ((archived = 1 AND archived_at < ?) OR (kind = 'note' AND last_at < ?))")
       .all(cutoff(now, r.archivedDays), cutoff(now, r.notesDays)) as { thread: string }[];
+    const affected = new Set<string>();
     for (const { thread } of leaving) {
-      for (const p of this.db.query("SELECT id, bytes, files_here FROM posts WHERE thread = ?").all(thread) as { id: string; bytes: number; files_here: number }[]) {
+      const legacy = this.db.query("SELECT id,stamp FROM marks WHERE key=? AND field='archived' AND post_link_key IS NULL")
+        .all(postKey(thread)) as { id: string; stamp: string }[];
+      for (const mark of legacy) {
+        const address = this.publicAddressAt(thread, mark.stamp);
+        if (address) {
+          this.db.query("UPDATE marks SET post_link_key=? WHERE id=?").run(address, mark.id);
+          this.offerArchive(mark.id);
+        }
+      }
+      for (const p of this.db.query("SELECT id, bytes, files_here, link_key FROM posts WHERE thread = ?").all(thread) as
+        Pick<PostRow, "id" | "bytes" | "files_here" | "link_key">[]) {
+        if (p.link_key) affected.add(p.link_key);
         out.posts++;
         if (p.files_here) {
           out.files++;
@@ -363,9 +464,10 @@ export class PostStore {
         }
       }
       this.db.query("DELETE FROM posts WHERE thread = ?").run(thread);
-      this.db.query("DELETE FROM marks WHERE key = ?").run(postKey(thread));
+      this.db.query("DELETE FROM marks WHERE key = ? AND post_link_key IS NULL").run(postKey(thread));
       this.db.query("DELETE FROM threads WHERE thread = ?").run(thread);
     }
+    for (const address of affected) this.refreshAddress(address);
     // Files: the newest version's stay filesDays after the last open (or the post), unless the
     // thread is pinned; an earlier version's stay versionDays after the next one arrived.
     const held = this.db
@@ -449,13 +551,29 @@ export class PostStore {
   }
 
   private toView(r: PostRow & { versions: number; thread_first: string; archived: number; pinned: number; custom_title: string | null; opened_at: string | null; session_title: string | null }): PostView {
+    const shares = r.link_key ? (this.db.query("SELECT count(*) AS n FROM posts WHERE link_key=?").get(r.link_key) as { n: number }).n : undefined;
     return {
       thread: r.thread, id: r.id, kind: r.kind, title: r.custom_title || r.title, why: r.why, url: r.kind === "page" && r.device !== this.store.device.id ? null : r.url, body: r.body, name: r.name,
       scope: r.scope, place: r.place, folder: r.folder, files: r.files ? JSON.parse(r.files) : [], entry: r.entry, bytes: r.bytes,
       filesHere: !!r.files_here, open: !!r.open, by: JSON.parse(r.by_json), session: r.session, ohSession: r.oh_session,
-      sessionTitle: r.session_title, device: r.device, at: r.at, firstAt: r.thread_first, versions: r.versions, archived: !!r.archived,
+      sessionTitle: r.session_title, device: r.device, at: r.at, firstAt: r.thread_first, versions: r.versions, shares, archived: !!r.archived,
       pinned: !!r.pinned, openedAt: r.opened_at,
     };
+  }
+
+  linkShares(post: PostView): LinkShare[] {
+    const key = postLinkKey(post.kind, post.url);
+    if (!key || this.store.schema < LINK_SHARE_SCHEMA) return [];
+    return this.db.query("SELECT id,at,why,by_json,device,place FROM posts WHERE link_key=? ORDER BY at DESC,id DESC LIMIT 40").all(key) as LinkShare[];
+  }
+
+  /** A repeat share can reuse the first permalink in this store, including on an older paired device. */
+  shareThread(kind: PostKind, url: string | null | undefined, thread: string, name?: string | null): string {
+    const key = postLinkKey(kind, url);
+    if (name || !key || this.store.schema < LINK_SHARE_SCHEMA) return thread;
+    const first = this.db.query(`SELECT p.thread FROM posts p JOIN threads t ON t.thread=p.thread AND t.latest=p.id
+      WHERE p.link_key=? AND p.name IS NULL AND t.archived=0 ORDER BY p.at,p.id LIMIT 1`).get(key) as { thread: string } | null;
+    return first?.thread ?? thread;
   }
 
   private static readonly VIEW_COLUMNS = `SELECT p.*, t.versions, t.first_at AS thread_first, t.archived, t.pinned, t.title AS custom_title, t.opened_at, ss.title AS session_title`;
@@ -478,9 +596,15 @@ export class PostStore {
   list(f: PostFilter = {}): PostView[] {
     if (!this.available) return [];
     const { where, args } = this.filter(f);
-    const order = f.pinnedFirst ? "t.pinned DESC, t.last_at DESC" : "t.last_at DESC";
+    const order = f.pinnedFirst ? "pinned DESC, at DESC" : "at DESC";
+    const eligible = `${PostStore.VIEW}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
+    const cards = this.groupsLinks(f)
+      ? `SELECT * FROM (SELECT eligible.*, row_number() OVER (
+          PARTITION BY coalesce(link_key,'post:'||thread) ORDER BY pinned DESC,at DESC,id DESC
+        ) AS share_rank FROM (${eligible}) eligible) WHERE share_rank=1`
+      : eligible;
     const rows = this.db
-      .query(`${PostStore.VIEW}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order}, t.thread LIMIT ?`)
+      .query(`SELECT * FROM (${cards}) ORDER BY ${order},thread LIMIT ?`)
       .all(...args, f.limit ?? 25) as any[];
     return rows.map((r) => this.toView(r));
   }
@@ -489,7 +613,12 @@ export class PostStore {
   count(f: PostFilter = {}): number {
     if (!this.available) return 0;
     const { where, args } = this.filter(f);
-    return (this.db.query(`SELECT count(*) AS n FROM threads t JOIN posts p ON p.id = t.latest${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`).get(...args) as { n: number }).n;
+    const subject = this.groupsLinks(f) ? "DISTINCT coalesce(p.link_key,'post:'||t.thread)" : "*";
+    return (this.db.query(`SELECT count(${subject}) AS n FROM threads t JOIN posts p ON p.id = t.latest${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`).get(...args) as { n: number }).n;
+  }
+
+  private groupsLinks(f: PostFilter): boolean {
+    return this.store.schema >= LINK_SHARE_SCHEMA && (!f.kinds?.length || f.kinds.includes("link"));
   }
 
   private filter(f: PostFilter): { where: string[]; args: (string | number | null)[] } {

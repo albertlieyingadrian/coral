@@ -101,7 +101,8 @@ report, export and guide still read it, and post, note, add, archive, unarchive,
 unpin, open, close and feedback are handed in through a temporary folder: Board applies them the
 next time it runs outside the sandbox. index, prune, import and serve need to run outside it.
 
-What is kept (change the days under "retention" in ~/.config/oh/sponge.json):
+History stays by default. Preview cleanup with oh-board prune --dry-run.
+These limits apply when you run prune or set retention.automatic in ~/.config/oh/sponge.json.
   for good   anything saved, what you sent, and what agents sent you; posts' titles and reasons
   90 days    notes, unless pinned
   30 days    everything else agents mentioned or opened, and what subagents found; archived

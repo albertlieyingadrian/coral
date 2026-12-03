@@ -352,7 +352,7 @@ export type Applied =
   | { kind: "mark" }
   | { kind: "search"; id: string }
   | { kind: "feedback"; result: ReturnType<typeof recordFeedback> }
-  | { kind: "post"; created: boolean; thread: string }
+  | { kind: "post"; created: boolean; thread: string; shareThread?: string }
   | { kind: "post-mark"; recorded: boolean }
   | { kind: "use" }
   | { kind: "open" | "close" | "panel" };
@@ -385,7 +385,8 @@ export function applyRecord(store: LinksStore, r: SpongeRecord, handedIn = false
       // post back, so one dated ahead would undo an archive the person makes in the meantime.
       const at = handedIn ? new Date(Math.min(Date.parse(r.at), store.now().getTime())).toISOString() : r.at;
       const added = store.posts.add({ ...r.post, folder: r.post.folder ?? r.project, id: r.id, at, by, session: r.session }, handedIn ? "drop" : "cli", read);
-      return { kind: "post", ...added };
+      const shareThread = store.posts.shareThread(r.post.kind, r.post.url, added.thread, r.post.name);
+      return shareThread === added.thread ? { kind: "post", ...added } : { kind: "post", ...added, shareThread };
     }
     case "post-mark": {
       // Opens are the person's, recorded by the panel where they open a post. They keep its files

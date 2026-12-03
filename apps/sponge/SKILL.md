@@ -136,7 +136,7 @@ oh-board show https://www.sqlite.org/wal.html  # who sent or opened it first, th
 - `--view`: `reading` (sent or saved, without the person's own work; the default for `recent`), `visited` (pages agents opened), `work` (the person's own PRs, CI runs, previews and dashboards, even ones they sent), `saved`, `archived`, `all`. Without `--view`, search covers every link, archived ones too, and ranks own work lower.
 - `recent` shows 25 links and `search` 10; the last line of `recent` says how many there are. Pass `--limit N` to see more.
 - `--kind paper,video,docs,post,discussion,repo,pr,issue,code,package`, `--site HOST`, `--since 7d|24h|2026-11-01`, `--json` (an object: `search` is the id, `hits` the results).
-- For the person's own PRs, issues and CI, use `gh`: Board keeps own work for 14 days only.
+- Use `gh` for the current state of the person's PRs, issues and CI.
 
 When you answer, give the title and the address, and say who sent or opened it and when, as the output shows. Quote what was said around a link only as far as the person needs it.
 
@@ -180,9 +180,7 @@ Run these commands as usual, without asking for approval first. Where your sessi
 
 ## What is kept
 
-Saved links, links a person sent, and links an agent sent a person are kept for good. The person's own work (PRs, CI, previews, dashboards, their own sites, local servers) is kept 14 days, even when they sent it; saving one keeps it. Everything else agents mentioned or opened is kept 30 days. `oh-board show URL` says how long a link stays.
-
-A post's title, reason and origin stay. Its files stay 30 days after the person last opened it, or after it was posted if they never did, and an earlier version's files 7 days after the next version. Pinned posts keep theirs. Archived posts leave after 30 days and notes after 90, unless pinned.
+Board keeps its history by default. Look at `oh-board stats` for its size and use `oh-board prune --dry-run` to preview cleanup. The person can opt into background cleanup with `retention.automatic` in `~/.config/oh/sponge.json`. `oh-board show URL` shows the link's retention when cleanup runs automatically.
 
 ## Care
 

@@ -1,18 +1,19 @@
 /** Links: every link from every session, in lists, with who sent or opened each one and where. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
+import { ProjectBadge, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
 import type { Hit as ServerHit, View } from "../src/search.ts";
 import type { Relation, Sighting } from "../src/types.ts";
-import { RowActions, api, highlight, openLink, plural, shortProject, typing, useRead, useSelection, useShell, words } from "./lib.tsx";
+import { MarkdownSnippet, RowActions, api, highlight, openLink, plural, shortProject, typing, useRead, useSelection, useShell, words } from "./lib.tsx";
 
-type Best = NonNullable<ServerHit["best"]> & { who: string };
+type DisplayContext = { who: string; noteHtml?: string; contextHtml?: string };
+type Best = NonNullable<ServerHit["best"]> & DisplayContext;
 type Hit = Omit<ServerHit, "best"> & { best?: Best };
 interface Data {
   hits: Hit[];
   counts: Record<View, number>;
   device: { id: string; name: string };
 }
-type SightingRow = Sighting & { who: string; sessionTitle: string | null };
+type SightingRow = Sighting & DisplayContext & { sessionTitle: string | null };
 
 const VIEWS: { id: View; label: string; title: string }[] = [
   { id: "reading", label: "Reading list", title: "Links you sent or saved, and links agents sent you, without your own PRs, CI and previews" },
@@ -68,15 +69,15 @@ function Sightings({ linkKey }: { linkKey: string }) {
       {rows.slice(0, 40).map((s) => (
         <li key={s.id}>
           <div className="s-meta">
-            <span className={`who who--${s.by.kind}`}>{s.who}</span>
+            <span className="who">{s.who}</span>
             <span>
               {VERB[s.relation]} it <time title={new Date(s.at).toLocaleString()}>{timeAgo(s.at)}</time>
             </span>
             {s.sessionTitle && <span className="session">in “{s.sessionTitle}”</span>}
-            {s.project && <span className="project">{shortProject(s.project)}</span>}
+            {s.project && <ProjectBadge name={s.project} label={shortProject(s.project)} />}
           </div>
-          {s.note && <p className="note">{s.note}</p>}
-          {s.context && <p className="s-context">{s.context}</p>}
+          {s.note && <MarkdownSnippet className="note" html={s.noteHtml}>{s.note}</MarkdownSnippet>}
+          {s.context && <MarkdownSnippet className="s-context" html={s.contextHtml}>{s.context}</MarkdownSnippet>}
         </li>
       ))}
       {rows.length > 40 && <li className="sightings-status">and {rows.length - 40} more</li>}
@@ -93,27 +94,29 @@ function Row({ hit, selected, expanded, terms, onSelect, onToggle, onArchive, on
   const others = hit.authors.filter((a) => a.name !== best?.who).slice(0, 3);
   return (
     <li className={cx("row", selected && "is-selected", expanded && "is-expanded", !!l.archived && "is-archived")} onMouseDown={onSelect} onDoubleClick={onToggle} aria-selected={selected}>
-      <Avatar text={l.host} />
       <div className="row-main">
-        <div className="row-title">
-          <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} onClick={onOpen} onAuxClick={onOpen}>
-            {highlight(hit.title, terms)}
-          </a>
+        <div className="row-title-line">
+          <div className="row-title">
+            <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} onClick={onOpen} onAuxClick={onOpen}>
+              {highlight(hit.title, terms)}
+            </a>
+          </div>
+          {best?.project && <ProjectBadge name={best.project} />}
         </div>
         <div className="row-meta">
           <span className="host">{l.host}</span>
           <span>{l.own ? `${l.kind}, yours` : l.kind}</span>
           {best && (
             <span>
-              <span className={`who who--${best.by.kind}`}>{best.who}</span> {VERB[best.relation]} it{" "}
+              <span className="who">{best.who}</span> {VERB[best.relation]} it{" "}
               <time title={new Date(best.at).toLocaleString()}>{timeAgo(best.at)}</time>
             </span>
           )}
           {best?.sessionTitle && <span className="session">in “{best.sessionTitle}”</span>}
           {l.sessions > 1 && <span>{l.sessions} sessions</span>}
         </div>
-        {best?.note && <p className="note">{best.note}</p>}
-        {best?.context && best.context !== best.note && <p className="context">{highlight(best.context, terms)}</p>}
+        {best?.note && <MarkdownSnippet className="note" html={best.noteHtml}>{best.note}</MarkdownSnippet>}
+        {best?.context && best.context !== best.note && <MarkdownSnippet className="context" html={best.contextHtml}>{highlight(best.context, terms)}</MarkdownSnippet>}
         {others.length > 0 && (
           <div className="authors">
             {others.map((a) => (

@@ -11,7 +11,9 @@
     "./serve": "./src/serve.ts",
     "./ui": "./ui/index.tsx",
     "./ui/tokens.css": "./ui/tokens.css",
+    "./ui/workspace.css": "./ui/workspace.css",
     "./app": "./src/app/index.ts",
+    "./markdown": "./src/app/markdown.ts",
     "./page": "./src/app/browser/page.ts"
   },
   "peerDependencies": {

@@ -14,8 +14,10 @@
  * A post is new until the person looks at For you after it arrived. `unseenPosts` is that rule,
  * for the page's dots and for OH's count (events.ts).
  */
-import type { PostKind, PostView } from "./posts.ts";
+import { LINK_SHARE_SCHEMA, postLinkKey, type PostKind, type PostView } from "./posts.ts";
+import { newLinkCard } from "./post-store.ts";
 import type { LinksStore } from "./store.ts";
+import { canonicalize } from "./url.ts";
 
 export const FOR_YOU = {
   postDays: 14,
@@ -77,18 +79,20 @@ export interface ForYou {
  * not archived, not opened since their latest version, and newer than the person's last look at
  * For you. A post the person made is never new to them.
  */
-export function unseenPosts(store: LinksStore, now: Date): { thread: string; title: string; ohSession: string | null }[] {
+export function unseenPosts(store: LinksStore, now: Date): { thread: string; title: string; ohSession: string | null; linkKey: string | null; at: string }[] {
   const since = new Date(now.getTime() - FOR_YOU.postDays * DAY_MS).toISOString();
   const seen = store.forYouSeen();
   return store.db
     .query(
-      `SELECT t.thread, coalesce(nullif(t.title, ''), p.title) AS title, p.oh_session AS ohSession
+      `SELECT t.thread, coalesce(nullif(t.title, ''), p.title) AS title, p.oh_session AS ohSession, t.last_at AS at,
+          ${store.schema >= LINK_SHARE_SCHEMA ? "p.link_key" : "NULL"} AS linkKey
          FROM threads t JOIN posts p ON p.id = t.latest
         WHERE t.kind != 'note' AND t.archived = 0 AND t.last_at > ?
+          AND ${newLinkCard(store.schema)}
           AND (t.opened_at IS NULL OR t.opened_at < t.last_at) AND p.by_kind != 'human'
         ORDER BY t.last_at DESC, t.thread DESC`,
     )
-    .all(seen && seen > since ? seen : since) as { thread: string; title: string; ohSession: string | null }[];
+    .all(seen && seen > since ? seen : since) as ReturnType<typeof unseenPosts>;
 }
 
 /**
@@ -108,6 +112,7 @@ SELECT m.key, m.at, l.url, l.host, l.kind, l.own, coalesce(s.title, l.title) AS 
   FROM (SELECT key, max(at) AS at FROM sightings WHERE at >= ? AND by_kind = 'human' AND relation IN ('sent', 'saved') GROUP BY key) m
   JOIN links l ON l.key = m.key LEFT JOIN link_state s ON s.key = m.key
  WHERE (l.saved > 0 OR l.noise IS NULL) AND s.archived IS NOT 1 AND s.read_at IS NULL AND m.key NOT IN opened
+   AND m.key NOT IN (SELECT value FROM json_each(?))
  ORDER BY m.at DESC, m.key LIMIT ?`;
 
 /**
@@ -124,6 +129,7 @@ SELECT r.key, r.sessions, r.at, l.url, l.host, l.kind, l.own, coalesce(s.title, 
          GROUP BY key HAVING count(DISTINCT session) >= ?) r
   JOIN links l ON l.key = r.key LEFT JOIN link_state s ON s.key = r.key
  WHERE l.noise IS NULL AND s.archived IS NOT 1 AND s.read_at IS NULL AND r.key NOT IN mine AND r.key NOT IN opened
+   AND r.key NOT IN (SELECT value FROM json_each(?))
  ORDER BY r.sessions DESC, r.at DESC, r.key LIMIT ?`;
 
 interface LinkRow {
@@ -144,16 +150,21 @@ export function forYou(store: LinksStore, options: { now: Date; ohSession?: stri
 
   // Posted to you.
   const since = ago(FOR_YOU.postDays);
-  const unseen = new Set(unseenPosts(store, now).map((r) => r.thread));
+  const unseen = new Map(unseenPosts(store, now).map((r) => [r.linkKey ?? r.thread, r.at]));
   const base = { kinds: FOR_PERSON, since };
   const first = options.ohSession ? store.posts.list({ ...base, ohSession: options.ohSession, limit: FOR_YOU.posts }) : [];
-  const firstThreads = new Set(first.map((p) => p.thread));
-  const rest = store.posts.list({ ...base, limit: FOR_YOU.posts + first.length }).filter((p) => !firstThreads.has(p.thread));
-  const posts = [...first, ...rest].slice(0, FOR_YOU.posts).map((p): ForYouPost => ({ ...p, new: unseen.has(p.thread) }));
+  const card = (p: PostView) => postLinkKey(p.kind, p.url) ?? p.thread;
+  const firstCards = new Set(first.map(card));
+  const rest = store.posts.list({ ...base, limit: FOR_YOU.posts + first.length }).filter((p) => !firstCards.has(card(p)));
+  const posts = [...first, ...rest].slice(0, FOR_YOU.posts).map((p): ForYouPost => ({ ...p, new: unseen.has(card(p)) }));
   const postsTotal = store.posts.count(base);
+  const postedKeys = JSON.stringify(posts.flatMap((p) => {
+    const key = p.kind === "link" && p.url ? canonicalize(p.url)?.key : undefined;
+    return key ? [key] : [];
+  }));
 
   // From you, each with how the person last sent or saved it.
-  const fromYou = db.query(FROM_YOU_SQL).all(ago(FOR_YOU.fromYouDays), FOR_YOU.links) as LinkRow[];
+  const fromYou = db.query(FROM_YOU_SQL).all(ago(FOR_YOU.fromYouDays), postedKeys, FOR_YOU.links) as LinkRow[];
   const last = db.query(
     `SELECT s.relation, s.note, ss.title AS session_title FROM sightings s LEFT JOIN sessions ss ON ss.id = s.session
       WHERE s.key = ? AND s.at = ? AND s.by_kind = 'human' AND s.relation IN ('sent', 'saved') ORDER BY s.relation = 'saved' DESC, s.id DESC LIMIT 1`,
@@ -166,7 +177,7 @@ export function forYou(store: LinksStore, options: { now: Date; ohSession?: stri
   // Keeps coming up.
   const comingUp = db
     .query(COMING_UP_SQL)
-    .all(ago(FOR_YOU.fromYouDays), ago(FOR_YOU.comingUpDays), FOR_YOU.comingUpSessions, FOR_YOU.links) as (LinkRow & { sessions: number })[];
+    .all(ago(FOR_YOU.fromYouDays), ago(FOR_YOU.comingUpDays), FOR_YOU.comingUpSessions, postedKeys, FOR_YOU.links) as (LinkRow & { sessions: number })[];
 
   return {
     posted: { items: posts, more: Math.max(0, postsTotal - posts.length) },
@@ -174,7 +185,10 @@ export function forYou(store: LinksStore, options: { now: Date; ohSession?: stri
     comingUp: { items: comingUp.map((row): ForYouLink => ({ ...plain(row), sessions: row.sessions })), more: (comingUp[0]?.total ?? 0) - comingUp.length },
     new: unseen.size,
     seen: store.forYouSeen(),
-    newest: posts.reduce<string | null>((n, p) => (n === null || p.at > n ? p.at : n), null),
+    newest: posts.reduce<string | null>((newest, p) => {
+      const at = unseen.get(card(p)) ?? p.at;
+      return newest === null || at > newest ? at : newest;
+    }, null),
   };
 }
 

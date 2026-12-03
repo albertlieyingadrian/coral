@@ -77,6 +77,14 @@ export function threadOf(id: string, name: string | undefined, scope: string | n
   return `n${createHash("sha256").update(`${scope ?? ""}\n${name}`).digest("hex").slice(0, 15)}`;
 }
 
+export const LINK_SHARE_SCHEMA = 6;
+
+/** Share history follows the same canonical address as the reading list. */
+export function postLinkKey(kind: unknown, url: unknown): string | null {
+  const key = kind === "link" && typeof url === "string" ? canonicalize(url)?.key : undefined;
+  return key ? createHash("sha256").update(key).digest("hex").slice(0, 32) : null;
+}
+
 /** Who should read it: notes are for sessions, everything else for the person. */
 export function audienceOf(kind: PostKind): "person" | "sessions" {
   return kind === "note" ? "sessions" : "person";
@@ -405,6 +413,7 @@ export interface PostRow {
   title: string;
   why: string | null;
   url: string | null;
+  link_key?: string | null;
   body: string | null;
   name: string | null;
   scope: string | null;
@@ -452,6 +461,7 @@ export interface PostView {
   at: string;
   firstAt: string;
   versions: number;
+  shares?: number;
   archived: boolean;
   pinned: boolean;
   openedAt: string | null;

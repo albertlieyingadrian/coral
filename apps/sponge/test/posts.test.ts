@@ -631,11 +631,19 @@ describe("a store from the build before", () => {
     const dir = scratch();
     const first = storeIn(dir);
     const { thread } = put(first, { name: "coverage" });
+    const link = put(first, { kind: "link" });
     first.posts.recordUse({ id: newId(), at: at(HOUR), what: "brief", by: CLAUDE, session: "session-a", scope: SCOPE, shown: 4 });
     first.close();
     // The schema before asks had an OH session.
     const raw = new Database(join(dir, "store", "sponge.sqlite"));
-    raw.exec("ALTER TABLE uses DROP COLUMN oh_session; PRAGMA user_version = 4;");
+    raw.exec(`
+      DROP INDEX post_link_shares;
+      DROP INDEX marks_post_link;
+      ALTER TABLE posts DROP COLUMN link_key;
+      ALTER TABLE marks DROP COLUMN post_link_key;
+      ALTER TABLE uses DROP COLUMN oh_session;
+      PRAGMA user_version = 4;
+    `);
     raw.close();
 
     // Opened to read in a sandbox, it is read as it is.
@@ -646,7 +654,8 @@ describe("a store from the build before", () => {
     reader.close();
 
     const upgraded = storeIn(dir);
-    expect(upgraded.db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    expect(upgraded.db.query("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+    expect(upgraded.posts.view(link.thread)?.shares).toBe(1);
     expect(upgraded.db.query("SELECT what, shown, oh_session FROM uses").all()).toEqual([{ what: "brief", shown: 4, oh_session: null }]);
     upgraded.posts.recordUse({ id: newId(), at: at(2 * HOUR), what: "open", by: CLAUDE, session: "session-a", ohSession: "oh-5", post: thread });
     expect(upgraded.db.query("SELECT oh_session FROM uses WHERE what = 'open'").get()).toEqual({ oh_session: "oh-5" });

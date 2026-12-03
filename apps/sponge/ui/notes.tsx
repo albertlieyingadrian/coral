@@ -5,8 +5,8 @@
  * unless pinned; a note in its last two weeks says so.
  */
 import { useEffect, useRef, useState } from "react";
-import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
-import { RowActions, highlight, plural, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+import { ProjectBadge, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
+import { MarkdownSnippet, RowActions, highlight, plural, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
 
 interface Place {
   scope: string;
@@ -20,7 +20,7 @@ interface Data {
   /** Where the selected OH session works, when Board knows. */
   current: string | null;
   /** Days a note stays unless pinned, and days a deleted one stays before it leaves. */
-  keep: { notes: number; deleted: number };
+  keep: { notes?: number; deleted?: number };
 }
 
 const DAY = 864e5;
@@ -40,15 +40,14 @@ function NoteRow({ note, selected, terms, keep, onSelect, onPin, onDelete }: {
   const scope = note.place ?? (note.scope?.startsWith("folder:") ? `Folder on ${note.deviceName ?? "a paired device"}` : note.scope);
   return (
     <li className={cx("row", selected && "is-selected", note.archived && "is-archived")} onMouseDown={onSelect} aria-selected={selected}>
-      <Avatar text={scope ?? "All sessions"} />
       <div className="row-main">
-        <p className="note-body">{highlight(note.body ?? note.title, terms)}</p>
+        <MarkdownSnippet className="note-body" html={note.bodyHtml}>{highlight(note.body ?? note.title, terms)}</MarkdownSnippet>
         <div className="row-meta">
           <span>
-            <span className={`who who--${note.by.kind}`}>{note.who}</span> wrote it <time title={new Date(note.at).toLocaleString()}>{timeAgo(note.at)}</time>
+            <span className="who">{note.who}</span> wrote it <time title={new Date(note.at).toLocaleString()}>{timeAgo(note.at)}</time>
           </span>
           {note.sessionTitle && <span className="session">in “{note.sessionTitle}”</span>}
-          <span className="project">{scope ?? "all sessions"}</span>
+          {scope ? <ProjectBadge name={note.scope ?? scope} label={scope} /> : <span>All sessions</span>}
           {note.versions > 1 && <span>version {note.versions}</span>}
           {note.pinned && <span className="pinned">pinned</span>}
           {leaves && (
@@ -125,9 +124,10 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
       shell.toast((e as Error).message);
     }
   };
+  const deletedDays = data?.keep.deleted;
   const remove = (note: Post) =>
     flip(note, "archived", [
-      note.pinned ? "Deleted. Pinned, so it stays under Deleted until you unpin it." : `Deleted. It leaves for good after ${plural(data?.keep.deleted ?? 30, "day")}.`,
+      deletedDays && !note.pinned ? `Moved to Deleted for ${plural(deletedDays, "day")}.` : "Moved to Deleted.",
       "Restored",
     ]);
   const pin = (note: Post) => flip(note, "pinned", ["Pinned to the top", "Unpinned"]);
@@ -159,7 +159,7 @@ export function NotesView({ tick, query, session, first }: { tick: number; query
         </select>
         <span className="spacer" />
         {!composing && !deleted && <button className="c-button" type="button" onClick={begin}>New note</button>}
-        <Chip active={deleted} onClick={() => setDeleted((d) => !d)} title={`Deleted notes leave for good after ${plural(data?.keep.deleted ?? 30, "day")}, unless pinned.`}>
+        <Chip active={deleted} onClick={() => setDeleted((d) => !d)} title={deletedDays ? `Deleted notes are kept for ${plural(deletedDays, "day")} unless pinned.` : "Open or restore deleted notes."}>
           Deleted
         </Chip>
       </div>

@@ -10,6 +10,7 @@ import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Kbd, SearchField, cx, useKeys } from "@hraness/coral/ui";
 import "@hraness/coral/ui/tokens.css";
+import "@hraness/coral/ui/workspace.css";
 import "./app.css";
 import { ForYouView } from "./foryou.tsx";
 import { LinksView } from "./links.tsx";
@@ -217,13 +218,6 @@ function App() {
     <div className="app">
       <header className="top">
         <div className="top-row">
-          <div className="brand">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="1.5" y="2.5" width="13" height="11" rx="2.2" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M6.5 3v10m.5-6h7" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-            Board
-          </div>
           <SearchField
             ref={searchRef}
             value={text}

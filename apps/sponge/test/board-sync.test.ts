@@ -77,6 +77,54 @@ function nextPart(a: LinksStore, b: LinksStore) {
   return { request, chunk, apply: () => op(b, "put", { peer, chunk }) };
 }
 
+test("a share that arrives after pairing keeps the address's existing archive state", () => {
+  const a = replica(), b = replica();
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  const first = post(a, { at });
+  const offline = post(b, { at });
+  a.posts.mark(first.thread, "archived", true);
+  copy(a, b);
+  copy(b, a);
+  for (const peer of [a, b]) {
+    expect(peer.posts.list({ kinds: ["link"] })).toEqual([]);
+    expect(peer.posts.view(first.thread)?.archived).toBe(true);
+    expect(peer.posts.view(offline.thread)?.archived).toBe(true);
+  }
+  b.posts.mark(offline.thread, "archived", false);
+  copy(b, a);
+  expect(a.posts.list({ kinds: ["link"] })).toHaveLength(1);
+  expect(b.posts.list({ kinds: ["link"] })).toHaveLength(1);
+});
+
+test("a public link stays archived on new peers after its source share is manually pruned", () => {
+  const a = replica(), b = replica(), relay = replica();
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  const first = post(a, { at });
+  const offline = post(b, { at });
+  a.posts.mark(first.thread, "archived", true);
+  a.prune({ now: new Date(Date.now() + 31 * 86400000) });
+  expect(a.posts.view(first.thread)).toBeNull();
+
+  copy(a, relay);
+  const batch = copy(relay, b);
+  expect(batch.records).toContainEqual(expect.objectContaining({ t: "mark", target: "post:" + first.thread, field: "archived" }));
+  expect(b.posts.view(offline.thread)?.archived).toBe(true);
+  copy(b, a);
+  expect(a.posts.view(offline.thread)?.archived).toBe(true);
+
+  const restored = replica();
+  op(restored, "cursor", { peer: a.device.id });
+  const backup = [...a.exportLines()];
+  const legacy = backup.map((line) => {
+    const { post_link_key, ...previous } = JSON.parse(line);
+    return JSON.stringify(previous);
+  });
+  restored.importLines(legacy);
+  restored.importLines(backup);
+  const restoredBatch = copy(restored, replica());
+  expect(restoredBatch.records).toContainEqual(expect.objectContaining({ t: "mark", target: "post:" + first.thread, field: "archived" }));
+});
+
 test("legacy records feed a bounded allowlist; state is passive on a new peer and converges in both directions", () => {
   const a = replica(),
     b = replica();

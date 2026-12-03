@@ -76,11 +76,15 @@ function allowed(tag: string, name: string, value: string): boolean {
 }
 
 /** Clean HTML against the allow-list above. */
-export function cleanHtml(html: string): string {
+export function cleanHtml(html: string, snippet = false): string {
   return new HTMLRewriter()
     .on("*", {
       element(el) {
         const tag = el.tagName.toLowerCase();
+        if (snippet && tag === "img") {
+          el.replace(el.getAttribute("alt") ?? "");
+          return;
+        }
         if (DROP.has(tag) || (tag === "input" && el.getAttribute("type")?.toLowerCase() !== "checkbox")) {
           el.remove();
           return;
@@ -89,7 +93,20 @@ export function cleanHtml(html: string): string {
           el.removeAndKeepContent();
           return;
         }
-        for (const [name, value] of [...el.attributes]) if (!allowed(tag, name.toLowerCase(), value)) el.removeAttribute(name);
+        for (const [name, value] of [...el.attributes]) {
+          if (snippet && name === "href" && tag === "a") {
+            const address = decodeEntities(value);
+            if (!/^https?:\/\/[^\s]+$/i.test(address) && !/^oh-computer:\/\/(?:board|sponge)\/post\/(?:[0-9a-f]{16}|n[0-9a-f]{15})$/.test(address)) {
+              el.removeAttribute(name);
+            }
+          } else if (!allowed(tag, name.toLowerCase(), value) || (snippet && name === "id")) {
+            el.removeAttribute(name);
+          }
+        }
+        if (snippet && tag === "a" && el.hasAttribute("href")) {
+          el.setAttribute("target", "_blank");
+          el.setAttribute("rel", "noopener noreferrer");
+        }
         if (tag === "input") el.setAttribute("disabled", "");
       },
     })
@@ -105,4 +122,11 @@ export function cleanHtml(html: string): string {
 /** Render Markdown and clean it, so the HTML can go in a page as it is. */
 export function safeMarkdown(text: string): string {
   return cleanHtml(Bun.markdown.html(String(text ?? ""), { autolinks: true, headings: { ids: true }, tagFilter: true }));
+}
+
+/** Notes and excerpts use the same Markdown renderer as posted files. Images are shown as alt text. */
+export function snippetMarkdown(text: string | null | undefined): string | undefined {
+  if (!text || !/[*_`\[<>~\n]|https?:\/\/|^(?: {4}|\t| {0,3}(?:#{1,6}(?:\s|$)|[-+]\s|\d+[.)]\s|-{3,}\s*$))/.test(text)) return undefined;
+  const readable = text.replace(/\[([^\[\]\n]+)\]\((?:https?:\/\/|oh-computer:\/\/)[^)\n]*$/, "$1");
+  return cleanHtml(Bun.markdown.html(readable, { autolinks: true, tagFilter: true }), true);
 }

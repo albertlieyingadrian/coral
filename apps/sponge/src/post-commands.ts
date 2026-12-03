@@ -133,14 +133,14 @@ export async function post(ctx: PostContext, targets: string[]): Promise<number>
   const what = kind === "file" ? `${files.length} file${files.length === 1 ? "" : "s"}, ${size(files.reduce((n, f) => n + f.bytes, 0))}` : url!;
   if (!applied || applied.kind !== "post") {
     const thread = threadOf(e.id, checked.name, checked.scope);
-    const links = postLink(thread, checked.title);
+    const links = postLink(ctx.store?.posts.shareThread(checked.kind, checked.url, thread, checked.name) ?? thread, checked.title);
     if (ctx.flag("json")) ctx.print(JSON.stringify({ posted: checked.title, handedIn: true, id: e.id, ref: postRef({ name: checked.name ?? null, thread }), thread, ...links }));
     else ctx.print(`Handed in: “${checked.title}” (${what}).\n${HANDED_IN}\n${postLinkText(links, !!process.stdout.isTTY)}`);
     return 0;
   }
   const store = ctx.store!;
   const view = store.posts.view(applied.thread)!;
-  const links = postLink(view.thread, view.title);
+  const links = postLink(applied.shareThread ?? view.thread, view.title);
   const folder = store.posts.folderOf({ id: e.id, files_here: kind === "file" ? 1 : 0 });
   if (ctx.flag("json")) {
     ctx.print(JSON.stringify({ posted: view.title, handedIn: false, id: e.id, ref: postRef(view), thread: view.thread, ...links, version: view.versions, kind, url, folder, files: checked.files ?? [] }));
@@ -362,7 +362,7 @@ export function list(ctx: PostContext, words: string[], since?: string): number 
     since, words: words.map((w) => w.toLowerCase()).filter(Boolean), all: ctx.flag("all"), limit: Number(ctx.option("limit") ?? 20) || 20,
   }) ?? [];
   if (ctx.flag("json")) {
-    ctx.print(JSON.stringify(found.map((p) => ({ ...p, ref: postRef(p), ...(p.kind === "note" ? {} : postLink(p.thread, p.title)), folder: store?.posts.folderOf({ id: p.id, files_here: p.filesHere ? 1 : 0 }) })), null, 2));
+    ctx.print(JSON.stringify(found.map((p) => ({ ...p, ref: postRef(p), ...(p.kind === "note" ? {} : postLink(store?.posts.shareThread(p.kind, p.url, p.thread, p.name) ?? p.thread, p.title)), folder: store?.posts.folderOf({ id: p.id, files_here: p.filesHere ? 1 : 0 }) })), null, 2));
     return 0;
   }
   if (!found.length) {
@@ -414,7 +414,7 @@ export function show(ctx: PostContext, ref: string | undefined): number {
   const address = shown.kind === "page" && shown.device !== store.device.id ? null : shown.url;
   const files = shown.files ? (JSON.parse(shown.files) as { path: string; bytes: number }[]) : [];
   const keptUntil = keptUntilOf(store, view, shown.id, versions);
-  const links = view.kind === "note" ? null : postLink(view.thread, view.title);
+  const links = view.kind === "note" ? null : postLink(store.posts.shareThread(view.kind, view.url, view.thread, view.name), view.title);
   if (ctx.flag("json")) {
     ctx.print(JSON.stringify({
       ...view, ref: postRef(view), ...links, shown: { ...shown, url: address, by_json: undefined, by: JSON.parse(shown.by_json), files, ...availability },
@@ -456,6 +456,7 @@ export function show(ctx: PostContext, ref: string | undefined): number {
 /** When a version's files leave, as retention would decide today; null when they stay. */
 function keptUntilOf(store: LinksStore, view: PostView, id: string, versions: { id: string; at: string; files_here: number }[]): string | null {
   const r = store.retention;
+  if (!r.automatic) return null;
   const v = versions.find((x) => x.id === id);
   if (!v?.files_here) return null;
   if (id === view.id) {
@@ -580,9 +581,9 @@ export function markPost(ctx: PostContext, command: "archive" | "unarchive" | "r
   }
   const applied = ctx.commit({ ...ctx.envelope(), kind: "post-mark", thread: view.thread, field, value });
   const done = {
-    archive: view.pinned
-      ? `Archived “${view.title}”. It is pinned, so it stays in Board until it is unpinned.`
-      : `Archived “${view.title}”. It leaves Board in ${ctx.store!.retention.archivedDays} days unless it is put back (unarchive) or a new version is posted.`,
+    archive: ctx.store!.retention.automatic && !view.pinned
+      ? `Archived “${view.title}”. Cleanup keeps it for ${ctx.store!.retention.archivedDays} days.`
+      : `Archived “${view.title}”.`,
     unarchive: `Back on the list: “${view.title}”.`,
     rename: `Renamed “${view.title}” to “${value}”.`,
     pin: `Pinned “${view.title}”: it stays${view.kind === "note" ? "" : ", files and all,"} until it is unpinned.`,

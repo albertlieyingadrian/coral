@@ -16,7 +16,7 @@ import {
   type JournalEntry,
 } from "./board-records.ts";
 import type { LinksStore } from "./store.ts";
-import { POST_ID, THREAD_ID } from "./posts.ts";
+import { POST_ID, THREAD_ID, postLinkKey } from "./posts.ts";
 import { scrubText } from "./scrub.ts";
 import { canonicalize } from "./url.ts";
 
@@ -91,7 +91,8 @@ function initialize(store: LinksStore) {
       INSERT INTO board_journal(kind,ref) SELECT 'post',id FROM posts ORDER BY rowid;
       INSERT INTO board_journal(kind,ref) SELECT 'link',id FROM sightings WHERE ${eligibleLink} ORDER BY rowid;
       INSERT INTO board_marks SELECT id,key,field,value,stamp,device FROM marks m WHERE field IN ${EDIT_FIELDS} AND
-        (EXISTS(SELECT 1 FROM posts WHERE m.key LIKE 'post:%' AND thread=substr(m.key,6)) OR EXISTS(SELECT 1 FROM sightings s WHERE s.key=m.key AND ${eligibleLink})) ORDER BY stamp;
+        (m.post_link_key IS NOT NULL OR EXISTS(SELECT 1 FROM posts WHERE m.key LIKE 'post:%' AND thread=substr(m.key,6))
+          OR EXISTS(SELECT 1 FROM sightings s WHERE s.key=m.key AND ${eligibleLink})) ORDER BY stamp;
       INSERT INTO board_journal(kind,ref) SELECT 'mark',id FROM board_marks ORDER BY stamp;
     `);
     store.db.query("INSERT INTO board_identity VALUES(?)").run(randomBytes(16).toString("hex"));
@@ -173,6 +174,11 @@ function applyRecord(store: LinksStore, peer: string, r: BoardRecord) {
       r.stamp,
       r.device,
     );
+    if (r.linkKey) {
+      if (store.posts.importArchive({ ...r, key: r.target, value: JSON.stringify(r.value) }, r.linkKey))
+        store.posts.refreshAddress(r.linkKey);
+      return;
+    }
     if (r.target.startsWith("post:")) {
       if (!db.query("SELECT 1 FROM posts WHERE thread=? LIMIT 1").get(r.target.slice(5))) return;
     } else if (!db.query("SELECT 1 FROM sightings WHERE key=? AND " + eligibleLink).get(r.target)) return;
@@ -192,8 +198,8 @@ function applyRecord(store: LinksStore, peer: string, r: BoardRecord) {
   const inserted = db
     .query(
       `INSERT OR IGNORE INTO posts
-    (id,thread,kind,at,title,why,url,body,name,scope,place,files,entry,bytes,by_kind,by_json,device,open,source,files_here)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'import',0)`,
+    (id,thread,kind,at,title,why,url,body,name,scope,place,files,entry,bytes,by_kind,by_json,device,link_key,open,source,files_here)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'import',0)`,
     )
     .run(
       r.id,
@@ -213,6 +219,7 @@ function applyRecord(store: LinksStore, peer: string, r: BoardRecord) {
       r.by.kind,
       JSON.stringify(r.by),
       r.device,
+      postLinkKey(r.kind, r.url),
     );
   if (inserted.changes) {
     restoreMarks(store, "post:" + r.thread);

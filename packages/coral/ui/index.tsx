@@ -88,3 +88,5 @@ export function useKeys(handlers: Record<string, (event: KeyboardEvent) => void>
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 }
+
+export { ProjectBadge } from "./ProjectBadge.tsx";

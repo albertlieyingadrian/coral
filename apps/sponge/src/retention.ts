@@ -22,6 +22,8 @@ export type Tier = "keep" | "work" | "research";
 export const TIERS: readonly Tier[] = ["keep", "work", "research"];
 
 export interface Retention {
+  /** Apply these limits in the background. The prune command can also apply them on request. */
+  automatic: boolean;
   /** Days to keep the owner's own work and other noise. */
   workDays: number;
   /** Days to keep what agents mentioned or opened without sending it to a person. */
@@ -38,7 +40,7 @@ export interface Retention {
   filesMB: number;
 }
 
-export const DEFAULT_RETENTION: Retention = { workDays: 14, researchDays: 30, notesDays: 90, archivedDays: 30, filesDays: 30, versionDays: 7, filesMB: 500 };
+export const DEFAULT_RETENTION: Retention = { automatic: false, workDays: 14, researchDays: 30, notesDays: 90, archivedDays: 30, filesDays: 30, versionDays: 7, filesMB: 500 };
 
 const DAY = 864e5;
 
@@ -75,10 +77,13 @@ export function expired(t: Tier, at: string, r: Retention, now: Date): boolean {
 /** Read `retention` from the config file, keeping defaults for anything missing or not a positive number. */
 export function parseRetention(raw: unknown): Retention {
   const out = { ...DEFAULT_RETENTION };
-  if (raw && typeof raw === "object")
+  if (raw && typeof raw === "object") {
+    out.automatic = (raw as Record<string, unknown>).automatic === true;
     for (const name of Object.keys(out) as (keyof Retention)[]) {
+      if (name === "automatic") continue;
       const v = (raw as Record<string, unknown>)[name];
       if (typeof v === "number" && Number.isFinite(v) && v > 0) out[name] = v;
     }
+  }
   return out;
 }

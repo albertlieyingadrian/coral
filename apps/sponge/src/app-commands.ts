@@ -653,6 +653,6 @@ export function poster(ctx: Pick<AppCommandContext, "owner" | "commit">, folder:
     const applied = await ctx.commit({ ...e, kind: "post", post: checked }, files);
     recent.push({ at: now, named });
     const thread = threadOf(e.id, checked.name, checked.scope);
-    return { id: e.id, handedIn: !applied, thread, ...postLink(thread, checked.title) };
+    return { id: e.id, handedIn: !applied, thread, ...postLink(applied?.kind === "post" ? applied.shareThread ?? thread : thread, checked.title) };
   };
 }

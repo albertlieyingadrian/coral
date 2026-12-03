@@ -107,6 +107,8 @@ interface Edit {
   t: "mark";
   id: string;
   target: string;
+  /** Public address hash for an archived post, even when its source version is gone. */
+  linkKey?: string;
   field: "title" | "pinned" | "archived";
   value: boolean | string | null;
   stamp: string;
@@ -149,6 +151,8 @@ export function record(input: unknown): BoardRecord {
       device,
       target,
       field: r.field,
+      ...(r.field === "archived" && target.startsWith("post:") && r.linkKey !== undefined
+        ? { linkKey: stringId(r.linkKey, /^[a-f0-9]{32}$/) } : {}),
       stamp,
       value: r.field === "title" ? (text(r.value, target.startsWith("post:") ? 120 : 300) ?? null) : (r.value as boolean),
     };
@@ -258,9 +262,11 @@ function projected(store: LinksStore, row: JournalEntry): BoardRecord | null {
     if (!s) return null;
     raw = { ...s, t: "link", title: s.label };
   } else if (row.kind === "mark") {
-    const m = db.query("SELECT * FROM board_marks WHERE id=?").get(row.ref) as Mark | null;
+    const m = db.query("SELECT b.*, m.post_link_key FROM board_marks b LEFT JOIN marks m ON m.id=b.id WHERE b.id=?")
+      .get(row.ref) as (Mark & { post_link_key: string | null }) | null;
     if (!m) return null;
-    raw = { t: "mark", id: m.id, target: m.key, field: m.field, value: JSON.parse(m.value), stamp: m.stamp, device: m.device };
+    raw = { t: "mark", id: m.id, target: m.key, field: m.field, value: JSON.parse(m.value), stamp: m.stamp, device: m.device,
+      linkKey: m.post_link_key ?? undefined };
   } else return null;
   return record(raw);
 }

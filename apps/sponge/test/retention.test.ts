@@ -29,9 +29,9 @@ const WAL = "https://www.sqlite.org/wal.html";
 const BUN = "https://bun.sh/docs/api/sqlite";
 const DUCKDB = "https://duckdb.org/docs/stable/sql/introduction";
 
-async function storeAt(now: Date, name = "store") {
+async function storeAt(now: Date, name = "store", automatic = true) {
   const dir = fresh();
-  const store = new LinksStore(join(dir, name, "sponge.sqlite"), OWNER, { now: () => now });
+  const store = new LinksStore(join(dir, name, "sponge.sqlite"), OWNER, { now: () => now, ...(automatic ? { retention: { automatic } } : {}) });
   const home = join(dir, "home");
   await indexTranscripts(store, { roots: writeFixture(home) });
   return { store, home };
@@ -76,6 +76,21 @@ describe("each sighting's tier comes from the sighting alone", () => {
 });
 
 describe("pruning", () => {
+  test("default upkeep keeps history and on-demand cleanup can preview it", async () => {
+    const { store } = await storeAt(later(62), "no-automatic-cleanup", false);
+    try {
+      expect(store.link(key(PR))).not.toBeNull();
+      expect(store.keptUntil(key(PR))).toBeNull();
+      expect(await store.tendGently()).toBeNull();
+      expect(store.prune({ dryRun: true }).sightings).toBeGreaterThan(0);
+      expect(store.link(key(PR))).not.toBeNull();
+      const history = [...store.exportLines()];
+      store.prune();
+      expect(store.link(key(PR))).toBeNull();
+      store.importLines(history);
+      expect(store.link(key(PR))).toBeNull();
+    } finally { store.close(); }
+  });
   test("after two weeks own work and other noise are gone, even what a person sent; the reading list keeps the rest", async () => {
     const { store } = await storeAt(FIXTURE_NOW);
     const reading = () => list(store, { view: "reading", limit: 100 }).map((h) => h.link.key);
@@ -137,7 +152,7 @@ describe("pruning", () => {
     JSON.stringify({ t: "sighting", id: "kept", key: key(WAL), url: WAL, at: FIXTURE_NOW.toISOString(), relation: "sent", by: { kind: "human", app: "claude-code" }, source: "claude", session: "session-1", device: "test-device", secret: false, action: false }),
   ];
   const bulkStore = (name: string) => {
-    const store = new LinksStore(join(fresh(), name, "sponge.sqlite"), OWNER, AT_FIXTURE);
+    const store = new LinksStore(join(fresh(), name, "sponge.sqlite"), OWNER, { ...AT_FIXTURE, retention: { automatic: true } });
     store.importLines(bulk);
     return store;
   };
@@ -283,7 +298,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
 
     // A device that merges an export made before the prune ends with the same rows.
     const dir = fresh();
-    const merged = new LinksStore(join(dir, "merged", "sponge.sqlite"), OWNER, { now: () => later(31) });
+    const merged = new LinksStore(join(dir, "merged", "sponge.sqlite"), OWNER, { now: () => later(31), retention: { automatic: true } });
     merged.importLines(unpruned);
     expect(rows(merged)).toEqual(rows(early.store));
     for (const s of [late.store, early.store, merged]) s.close();
@@ -301,6 +316,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
 
     const nobody = { github: [], sites: [] };
     const other = new LinksStore(path, nobody, AT_FIXTURE);
+    await other.tendGently();
     expect(tiersOf(other, PR)).toEqual(["human:sent:keep"]); // no longer the owner's own work
     expect(other.resolve(PR)!.own).toBe(0);
     const freshOther = new LinksStore(join(dir, "fresh", "sponge.sqlite"), nobody, AT_FIXTURE);
@@ -309,6 +325,7 @@ describe("rebuilding, reading again and merging keep the same rows", () => {
     for (const s of [other, freshOther]) s.close();
 
     const back = new LinksStore(path, OWNER, AT_FIXTURE);
+    await back.tendGently();
     expect(rows(back)).toEqual(before);
     back.close();
   });
@@ -360,7 +377,7 @@ describe("upkeep after new rules, settings or SQLite goes in steps", () => {
   // doesn't depend on how fast the machine is.
   const STEPS = { ...AT_FIXTURE, upkeepAtOpenMs: 0, stepMs: Infinity };
   const manyStore = (name: string, owner: Owner = OWNER) => {
-    const store = new LinksStore(join(fresh(), name, "sponge.sqlite"), owner, AT_FIXTURE);
+    const store = new LinksStore(join(fresh(), name, "sponge.sqlite"), owner, { ...AT_FIXTURE, retention: { automatic: true } });
     store.importLines(many);
     return store;
   };

@@ -76,9 +76,10 @@ function fakeWatch() {
 
 /** A post as `oh-sponge post` adds it: a link from Claude Code, unless `over` says otherwise. */
 function post(store: LinksStore, over: Partial<PostInput> = {}): { id: string; thread: string } {
+  const id = newId();
   const input: PostInput = {
-    id: newId(), at: store.now().toISOString(), by: CLAUDE, session: "session-a", kind: "link", title: "Coverage by package", why: "You asked which packages lack tests",
-    url: "https://example.org/coverage", scope: "github.com/acme/widgets", place: "acme/widgets", ...over,
+    id, at: store.now().toISOString(), by: CLAUDE, session: "session-a", kind: "link", title: "Coverage by package", why: "You asked which packages lack tests",
+    url: `https://example.org/coverage/${id}`, scope: "github.com/acme/widgets", place: "acme/widgets", ...over,
   };
   return { id: input.id, ...store.posts.add(input, "cli") };
 }

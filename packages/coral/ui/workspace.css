@@ -1,0 +1,73 @@
+/* Adaptive workspace colors used by OH and local Coral pages that live beside it. */
+:root {
+  color-scheme: light dark;
+  --bg: #121212;
+  --panel: #1b1b1a;
+  --raised: #292928;
+  --text: #f5f5f2;
+  --muted: #b6b7b2;
+  --line: #393a37;
+  --line-strong: #797b74;
+  --dim: var(--muted);
+  --hover: color-mix(in srgb, var(--text) 9%, var(--panel));
+  --accent: #6aa8ff;
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --focus: 0 0 0 2px var(--accent);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #fff;
+    --panel: #f6f6f4;
+    --raised: #ecece9;
+    --text: #181918;
+    --muted: #565853;
+    --line: #d9dad6;
+    --line-strong: #80827c;
+    --accent: #0064bd;
+    --danger: #a92f2a;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --bg: #000;
+    --panel: #141414;
+    --raised: #282828;
+    --text: #fff;
+    --muted: #d7d7d3;
+    --line: #93958e;
+    --line-strong: #afafa9;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: light) {
+  :root {
+    --bg: #fff;
+    --panel: #f4f4f2;
+    --raised: #e4e4df;
+    --text: #000;
+    --muted: #373833;
+    --line: #71736c;
+    --line-strong: #53554f;
+  }
+}
+
+.c-project {
+  --project-ink: var(--project-dark);
+  display: inline-block;
+  max-width: min(100%, 14em);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--project-ink);
+  background: color-mix(in srgb, var(--project-ink) 13%, var(--panel));
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: light) { .c-project { --project-ink: var(--project-light); } }
+@media (prefers-contrast: more) { .c-project { --project-ink: var(--project-dark-contrast); } }
+@media (prefers-contrast: more) and (prefers-color-scheme: light) { .c-project { --project-ink: var(--project-light-contrast); } }

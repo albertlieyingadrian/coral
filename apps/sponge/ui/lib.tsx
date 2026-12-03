@@ -7,6 +7,8 @@ export type Tab = "foryou" | "posts" | "notes" | "links";
 /** A post as the page's calls return it: with its author's name, and in For you whether it is new. */
 export type Post = PostView & {
   who: string;
+  whyHtml?: string;
+  bodyHtml?: string;
   new?: boolean;
   /** The stable OH link to this post, including when its viewer address changes. */
   link: string | null;
@@ -20,6 +22,12 @@ export type Post = PostView & {
   /** Posted on another device. */
   elsewhere: boolean;
 };
+
+/** `html` comes from Coral's Markdown renderer and its snippet allowlist. */
+export function MarkdownSnippet({ html, className, children }: { html?: string; className: string; children: ReactNode }) {
+  return html === undefined ? <div className={className}>{children}</div>
+    : <div className={`${className} snippet`} dangerouslySetInnerHTML={{ __html: html }} />;
+}
 
 /** Where a post opens: its address, or its files in the viewer. */
 export const addressOf = (post: Post): string | null => post.url ?? post.view;

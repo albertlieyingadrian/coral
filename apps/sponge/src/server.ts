@@ -5,6 +5,7 @@ import { fileStatus, preferFile } from "./board-files.ts";
 import { StoreEvents, type Change } from "./events.ts";
 import { getSearch, recordFeedback, recordSearch, type Filters, type Who } from "./feedback.ts";
 import { FOR_PERSON, forYou, places } from "./foryou.ts";
+import { snippetMarkdown } from "@hraness/coral/markdown";
 import { Live, type LiveOptions } from "./live.ts";
 import { checkPost, noteTitle, postLink, POST_MARK_FIELDS, PostError, type PostKind, type PostMarkField, type PostView } from "./posts.ts";
 import { newEnvelope } from "./records.ts";
@@ -143,9 +144,11 @@ function shower(store: LinksStore, viewer?: Viewer) {
   };
   return <T extends PostView>(p: T) => ({
     ...p,
+    whyHtml: snippetMarkdown(p.why),
+    bodyHtml: snippetMarkdown(p.body),
     deviceName: deviceName(p.device),
     ...(p.kind === "file" ? fileStatus(store,p.id,p.filesHere) : {}),
-    link: p.kind === "note" ? null : postLink(p.thread, p.title).link,
+    link: p.kind === "note" ? null : postLink(store.posts.shareThread(p.kind, p.url, p.thread, p.name), p.title).link,
     who: authorName(p.by),
     view: p.kind === "file" ? (viewer?.address(p) ?? null) : null,
     filesAt: p.kind === "file" && p.filesHere && viewer ? viewer.root(p.id) : null,
@@ -162,7 +165,11 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
   return async (request: Request, path: string, url: URL): Promise<Response | null> => {
     if (request.method === "GET" && path === "/api/foryou") {
       const f = forYou(store, { now: store.now(), ohSession: url.searchParams.get("session") || null });
-      return json({ ...f, posted: { ...f.posted, items: f.posted.items.map(shown) } });
+      return json({
+        ...f,
+        posted: { ...f.posted, items: f.posted.items.map(shown) },
+        fromYou: { ...f.fromYou, items: f.fromYou.items.map((l) => ({ ...l, noteHtml: snippetMarkdown(l.note) })) },
+      });
     }
     // The person looked at For you: posts up to the newest one shown are no longer new.
     if (request.method === "POST" && path === "/api/seen") {
@@ -178,7 +185,14 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
       const view = thread ? store.posts.view(thread,version) : null;
       if (view?.kind === "file" && !view.filesHere) preferFile(store,view.id);
       if (!view && /^(?:[0-9a-f]{16}|n[0-9a-f]{15})$/.test(thread)) nudgeBoard(store.db.filename);
-      return view && view.kind !== "note" ? json({ post: shown(view) }) : json({ error: "There is no such post." }, 404);
+      if (!view || view.kind === "note") return json({ error: "There is no such post." }, 404);
+      if (url.searchParams.get("shares") === "1") {
+        const shares = store.posts.linkShares(view).map(({ by_json, ...share }) => ({
+          ...share, who: authorName(JSON.parse(by_json)), whyHtml: snippetMarkdown(share.why),
+        }));
+        return json({ post: shown(view), shares });
+      }
+      return json({ post: shown(view) });
     }
     if (request.method === "GET" && path === "/api/posts") {
       const kinds = (url.searchParams.get("kind") ?? "").split(",").filter((k): k is PostKind => (FOR_PERSON as string[]).includes(k));
@@ -203,7 +217,7 @@ function postCalls(store: LinksStore, viewer?: Viewer) {
         scope: scope === null || scope === "" ? undefined : scope === "mac" ? null : scope,
       };
       // How long notes stay, so the page can say when one is about to leave and what deleting does.
-      const keep = { notes: store.retention.notesDays, deleted: store.retention.archivedDays };
+      const keep = store.retention.automatic ? { notes: store.retention.notesDays, deleted: store.retention.archivedDays } : {};
       return json({ notes: store.posts.list({ ...filter, limit: 200 }).map(shown), total: store.posts.count(filter), keep, ...places(store, url.searchParams.get("session") || null) });
     }
     // The person leaves a note for sessions, about one repository or the whole Mac.
@@ -238,7 +252,12 @@ function linksCalls(store: LinksStore, viewer?: Viewer) {
       const words = terms(q.text ?? "");
       const counts = Object.fromEntries(VIEWS.map((v) => [v, count(store, { by: q.by, view: v })]));
       return json({
-        hits: hits.map((h) => ({ ...h, best: h.best && { ...h.best, who: authorName(h.best.by), context: snippet(h.best.context, words, 160) } })),
+        hits: hits.map((h) => {
+          if (!h.best) return h;
+          const context = snippet(h.best.context, words, 160);
+          return { ...h, best: { ...h.best, who: authorName(h.best.by), context,
+            contextHtml: snippetMarkdown(words.length ? context : h.best.context), noteHtml: snippetMarkdown(h.best.note) } };
+        }),
         counts,
         device: store.device,
       });
@@ -247,7 +266,9 @@ function linksCalls(store: LinksStore, viewer?: Viewer) {
       const key = url.searchParams.get("key") ?? "";
       const link = store.link(key);
       if (!link) return json({ error: "not found" }, 404);
-      return json({ link, sightings: store.sightingsOf(key).slice(0, 100).map((s) => ({ ...s, who: authorName(s.by) })) });
+      return json({ link, sightings: store.sightingsOf(key).slice(0, 100).map((s) => ({
+        ...s, who: authorName(s.by), contextHtml: snippetMarkdown(s.context), noteHtml: snippetMarkdown(s.note),
+      })) });
     }
     if (request.method === "GET" && path === "/api/stats") return json({ ...store.stats(), device: store.device });
     if (request.method === "POST" && path === "/api/save") {

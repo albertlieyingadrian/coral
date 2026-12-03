@@ -7,12 +7,13 @@
  * their dot until the page is hidden or the person goes to another tab.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Avatar, cx, timeAgo, useKeys } from "@hraness/coral/ui";
+import { cx, timeAgo, useKeys } from "@hraness/coral/ui";
 import type { ForYou, ForYouLink, Section as Listed } from "../src/foryou.ts";
 import { PostRow, usePostActions } from "./posts.tsx";
-import { RowActions, openLink, plural, typing, useRead, useSelection, useShell, type Post, type Tab } from "./lib.tsx";
+import { MarkdownSnippet, RowActions, openLink, plural, typing, useRead, useSelection, useShell, type Post, type Tab } from "./lib.tsx";
 
-type Data = Omit<ForYou, "posted"> & { posted: Listed<Post> };
+type DisplayLink = ForYouLink & { noteHtml?: string };
+type Data = Omit<ForYou, "posted" | "fromYou"> & { posted: Listed<Post>; fromYou: Listed<DisplayLink> };
 
 function Section({ title, aside, more, moreIn, empty, children, onMore }: {
   title: string; aside?: string; more: number; moreIn: string; empty: string; children: ReactNode[]; onMore(): void;
@@ -33,10 +34,9 @@ function Section({ title, aside, more, moreIn, empty, children, onMore }: {
   );
 }
 
-function LinkRow({ link, selected, onSelect, onOpen, onArchive }: { link: ForYouLink; selected: boolean; onSelect(): void; onOpen(): void; onArchive(): void }) {
+function LinkRow({ link, selected, onSelect, onOpen, onArchive }: { link: DisplayLink; selected: boolean; onSelect(): void; onOpen(): void; onArchive(): void }) {
   return (
     <li className={cx("row", selected && "is-selected")} onMouseDown={onSelect} aria-selected={selected}>
-      <Avatar text={link.host} />
       <div className="row-main">
         <div className="row-title">
           <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.url} onClick={onOpen} onAuxClick={onOpen}>
@@ -47,16 +47,16 @@ function LinkRow({ link, selected, onSelect, onOpen, onArchive }: { link: ForYou
           <span className="host">{link.host}</span>
           {link.sessions ? (
             <span>
-              <span className="who who--agent">Agents</span> sent it in {link.sessions} sessions, last <time title={new Date(link.at).toLocaleString()}>{timeAgo(link.at)}</time>
+              <span className="who">Agents</span> sent it in {link.sessions} sessions, last <time title={new Date(link.at).toLocaleString()}>{timeAgo(link.at)}</time>
             </span>
           ) : (
             <span>
-              <span className="who who--human">You</span> {link.saved ? "saved" : "sent"} it <time title={new Date(link.at).toLocaleString()}>{timeAgo(link.at)}</time>
+              <span className="who">You</span> {link.saved ? "saved" : "sent"} it <time title={new Date(link.at).toLocaleString()}>{timeAgo(link.at)}</time>
             </span>
           )}
           {link.sessionTitle && <span className="session">in “{link.sessionTitle}”</span>}
         </div>
-        {link.note && <p className="note">{link.note}</p>}
+        {link.note && <MarkdownSnippet className="note" html={link.noteHtml}>{link.note}</MarkdownSnippet>}
       </div>
       <RowActions name={link.title || link.url}>
         <button type="button" className="c-button" onClick={onArchive}>

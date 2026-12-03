@@ -8,7 +8,8 @@
         {"action": "Find the report in a narrow dark drawer.", "expect": "The title, source device and partial transfer fit in a single column.", "image": "01-narrow.png"},
         {"action": "Widen the drawer and use the keyboard to open and dismiss the report actions.", "expect": "The light library fits two columns and preserves the pending report.", "image": "02-resume.png"},
         {"action": "Reconnect, finish the file transfer, close the source store, and open the report on the laptop.", "expect": "A wide library has three columns. The report opens from the laptop’s verified file copy.", "image": "03-wide.png"},
-        {"action": "Write a note at phone width and return to the list.", "expect": "The editor closes after saving and the new note fits in the drawer.", "image": "04-note.png"}
+        {"action": "Write a note with bold text at phone width and return to the list.", "expect": "The editor closes after saving and the formatted note fits in the drawer.", "image": "04-note.png"},
+        {"action": "Open the checklist's share history in Posts.", "expect": "One checklist card shows two shares and their details. The project badge stays visible.", "image": "05-shares.png"}
       ],
       "run": ["bun", "scripts/walk-board.ts"],
       "sources": ["apps/sponge/ui/app.css", "apps/sponge/ui/posts.tsx", "apps/sponge/ui/notes.tsx", "apps/sponge/src/board-sync.ts", "scripts/walk-board.ts"]

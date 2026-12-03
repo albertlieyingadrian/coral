@@ -1,7 +1,26 @@
 /** Posts: what agents made for the person. A row here is also how For you shows a post. */
 import { useEffect, useState } from "react";
-import { Avatar, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
-import { api, RowActions, addressOf, encodePath, highlight, hostOf, opensInPanel, openPostAt, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+import { ProjectBadge, Chip, cx, timeAgo, useKeys } from "@hraness/coral/ui";
+import { api, MarkdownSnippet, RowActions, addressOf, encodePath, highlight, hostOf, opensInPanel, openPostAt, plural, size, typing, useRead, useSelection, useShell, words, type Post } from "./lib.tsx";
+
+function ShareHistory({ post }: { post: Post }) {
+  const { data, error } = useRead<{ shares: { id: string; at: string; who: string; place: string | null; why: string | null; whyHtml?: string }[] }>(
+    `api/post?thread=${encodeURIComponent(post.thread)}&shares=1`, [post.thread, post.shares]
+  );
+  if (error || !data) return <p className="sightings-status">{error ?? "Loading shares…"}</p>;
+  const more = (post.shares ?? 0) - data.shares.length;
+  return <ol className="sightings">
+    {data.shares.map((share) => <li key={share.id}>
+      <div className="s-meta">
+        <span>{share.who} shared it</span>
+        <time dateTime={share.at} title={new Date(share.at).toLocaleString()}>{timeAgo(share.at)}</time>
+        {share.place && <ProjectBadge name={share.place} />}
+      </div>
+      {share.why && <MarkdownSnippet className="s-context" html={share.whyHtml}>{share.why}</MarkdownSnippet>}
+    </li>)}
+    {more > 0 && <li className="sightings-status">{plural(more, "earlier share")}</li>}
+  </ol>;
+}
 
 function availability(post: Post): string | null {
   const origin = post.deviceName || "the original device";
@@ -68,51 +87,55 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
     }
     onToggle();
   };
-  const letter = post.kind === "page" ? "P" : post.kind === "file" ? "F" : undefined;
   const to = addressOf(post) ?? pendingLink;
+  const project = post.scope ?? post.place;
+  const shares = post.shares ?? 0;
+  const repeated = shares > 1;
   return (
     <li className={cx("row", selected && "is-selected", expanded && "is-expanded", post.archived && "is-archived")} onMouseDown={onSelect} aria-selected={selected}>
-      <Avatar text={post.place ?? where} letter={letter ?? where} title={post.kind} />
       <div className="row-main">
-        <div className="row-title">
-          {dot && <span className="dot" title="New since you last looked" />}
-          {to ? (
-            <a
-              href={opensInPanel(post) ? post.link ?? to : to}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={post.url ?? undefined}
-              onClick={(e) => {
-                // OH opens the clicked post in a tab beside the session.
-                if (opensInPanel(post)) {
-                  e.preventDefault();
-                  onOpen(true);
-                } else onOpen(false);
-              }}
-              onAuxClick={() => onOpen(false)}
-            >
-              {highlight(post.title, terms)}
-            </a>
-          ) : post.kind === "file" ? (
-            <button type="button" className="title-button" onClick={showDetails}>
-              {highlight(post.title, terms)}
-            </button>
-          ) : highlight(post.title, terms)}
+        <div className="row-title-line">
+          <div className="row-title">
+            {dot && <span className="dot" title="New since you last looked" />}
+            {to ? (
+              <a
+                href={opensInPanel(post) ? post.link ?? to : to}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={post.url ?? undefined}
+                onClick={(e) => {
+                  // OH opens the clicked post in a tab beside the session.
+                  if (opensInPanel(post)) {
+                    e.preventDefault();
+                    onOpen(true);
+                  } else onOpen(false);
+                }}
+                onAuxClick={() => onOpen(false)}
+              >
+                {highlight(post.title, terms)}
+              </a>
+            ) : post.kind === "file" ? (
+              <button type="button" className="title-button" onClick={showDetails}>
+                {highlight(post.title, terms)}
+              </button>
+            ) : highlight(post.title, terms)}
+          </div>
+          {project && <ProjectBadge name={project} label={post.place ?? undefined} />}
         </div>
-        {post.why && <p className="why">{highlight(post.why, terms)}</p>}
+        {post.why && <MarkdownSnippet className="why" html={post.whyHtml}>{highlight(post.why, terms)}</MarkdownSnippet>}
         <div className="row-meta">
-          <span className={`who who--${post.by.kind}`}>{post.who}</span>
+          <span className="who">{post.who}</span>
           <time title={new Date(post.at).toLocaleString()}>{timeAgo(post.at)}</time>
           {post.sessionTitle && <span className="session" title={post.sessionTitle}>{post.sessionTitle}</span>}
-          {post.place && <span className="project">{post.place}</span>}
           {post.kind === "file" && <span>{plural(post.files.length, "file")}, {size(post.bytes)}</span>}
           {post.url && post.kind === "link" && <span className="host">{where}</span>}
           {post.elsewhere && post.deviceName && <span className="device-name">{post.deviceName}</span>}
           {state && <span className="sync-state">{state}</span>}
-          {post.versions > 1 && <span>version {post.versions}</span>}
+          {repeated ? <span>{plural(shares, "share")}</span> : post.versions > 1 && <span>version {post.versions}</span>}
           {post.pinned && <span className="pinned">pinned</span>}
         </div>
         {expanded && post.kind === "file" && <Files post={post} onOpen={() => onOpen(false)} />}
+        {expanded && repeated && <ShareHistory post={post} />}
       </div>
       <RowActions name={post.title}>
         {to && (
@@ -126,6 +149,9 @@ export function PostRow({ post, selected, expanded, dot, terms = [], onSelect, o
             {expanded ? "Less" : "Files"}
           </button>
         )}
+        {repeated && <button type="button" className="c-button" onClick={onToggle}>
+          {expanded ? "Hide shares" : "Share history"}
+        </button>}
         <button type="button" className="c-button" onClick={onPin}>
           {post.pinned ? "Unpin" : "Pin"}
         </button>
@@ -230,7 +256,7 @@ export function PostsView({ tick, query, first }: { tick: number; query: string;
           </Chip>
         ))}
         <span className="spacer" />
-        <Chip active={archived} onClick={() => setArchived((a) => !a)} title="Posts taken off the list. They leave for good after 30 days.">
+        <Chip active={archived} onClick={() => setArchived((a) => !a)} title="Open or restore archived posts.">
           Archived
         </Chip>
       </div>

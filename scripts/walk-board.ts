@@ -30,6 +30,8 @@ for (const [i, title] of titles.entries()) {
   studio.posts.add({ id: (i + 1).toString(16).padStart(16, "0"), kind: "link", at: earlier(i + 2), scope, by: agent,
     title, url: "https://example.org/review/" + i }, "cli");
 }
+studio.posts.add({ id: "0000000000000008", kind: "link", at: earlier(1.5), scope, by: agent,
+  title: titles[0]!, why: "Use the **current checklist** for review.", url: "https://example.org/review/0?utm_source=follow-up#checks" }, "cli");
 const report = "Release review";
 const html = "<!doctype html><html><title>Release review</title><h1>Signed release review</h1><p>Build ready for distribution.</p>" + "<!-- layout fixture -->".repeat(5100) + "</html>";
 const file = asFile("index.html", new TextEncoder().encode(html));
@@ -55,11 +57,15 @@ try {
   owned = await openBrowser();
   console.log(owned.receipt.version, owned.receipt.executable);
   const page = await owned.browser.newPage({ viewport: { width: 344, height: 560 }, colorScheme: "dark" });
+  page.setDefaultTimeout(60_000);
   await page.goto(library.url + "?tab=posts");
   const row = page.locator(".row").filter({ hasText: report });
   await row.getByText(/Syncing/).waitFor();
   await row.scrollIntoViewIfNeeded();
   assert.match(await row.innerText(), /Studio/);
+  assert.equal(await page.locator(".brand, .c-avatar").count(), 0);
+  assert.equal(await page.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(18, 18, 18)");
+  assert.equal(await row.locator(".c-project").innerText(), "daybook");
   const preview = page.locator(".row").filter({ hasText: "Live build preview" });
   await preview.getByText("Live on Studio").waitFor();
   assert.equal(await preview.locator(".row-title :is(button,a)").count(), 0);
@@ -77,6 +83,7 @@ try {
   await capture("01-narrow.png");
   await page.setViewportSize({ width: 760, height: 380 });
   await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await page.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
   assert.equal(await columns(), 2);
   await row.getByLabel("Actions for " + report).focus();
   await page.keyboard.press("Enter");
@@ -97,14 +104,33 @@ try {
   const [viewer] = await Promise.all([page.waitForEvent("popup"), link.click()]);
   await viewer.getByRole("heading", { name: "Signed release review" }).waitFor();
   await viewer.close();
+  await page.reload();
   await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.setViewportSize({ width: 344, height: 490 });
   await page.getByRole("button", { name: "New note" }).click();
-  await page.getByRole("textbox", { name: "New note" }).fill("Use the signed download in the release checklist.");
-  await page.getByRole("button", { name: "Add note", exact: true }).click();
+  await page.getByRole("textbox", { name: "New note" }).fill("Use the **signed download** in the release checklist.");
+  const [savedNote] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/api/notes") && response.request().method() === "POST"),
+    page.getByRole("button", { name: "Add note", exact: true }).click(),
+  ]);
+  assert(savedNote.ok(), `The synthetic note could not be saved (${savedNote.status()}).`);
+  await page.getByRole("textbox", { name: "New note" }).waitFor({ state: "hidden" });
   await page.locator(".note-body").filter({ hasText: "signed download" }).waitFor();
+  await page.locator(".note-body strong").getByText("signed download").waitFor();
   assert(await fits());
   await capture("04-note.png");
+  await page.getByRole("button", { name: "Posts", exact: true }).click();
+  const repeated = page.locator(".row").filter({ hasText: titles[0]! });
+  await repeated.getByText("2 shares", { exact: true }).waitFor();
+  assert.equal(await repeated.count(), 1);
+  await repeated.getByLabel("Actions for " + titles[0]).click();
+  await repeated.getByRole("button", { name: "Share history" }).click();
+  await repeated.locator(".sightings li").first().waitFor();
+  assert.equal(await repeated.locator(".sightings li").count(), 2);
+  await repeated.locator(".why strong").getByText("current checklist").waitFor();
+  await repeated.scrollIntoViewIfNeeded();
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await capture("05-shares.png");
 } finally {
   await owned?.close();
   await library.close();

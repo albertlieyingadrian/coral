@@ -21,6 +21,7 @@ import { Clock } from "@hraness/coral/hlc";
 import { openStore, openStoreToRead, write, type Migration } from "@hraness/coral/sqlite";
 import type { Collector } from "./extract/collect.ts";
 import { PostStore, isPostKey } from "./post-store.ts";
+import { LINK_SHARE_SCHEMA, postLinkKey } from "./posts.ts";
 import { DEFAULT_RETENTION, TIERS, cutoff, expired, expiresAt, tier, type Retention, type Tier } from "./retention.ts";
 import { scrubText } from "./scrub.ts";
 import type { Principal, Relation, SessionInfo, Sighting } from "./types.ts";
@@ -255,6 +256,28 @@ const MIGRATIONS: Migration[] = [
       // Sessions ask OH to show a post or close its tab (`open`, `close`, `post --open`), and OH
       // shows it only for the session the person is looking at, so a use says which OH session asked.
       db.exec("ALTER TABLE uses ADD COLUMN oh_session TEXT");
+    },
+  },
+  {
+    version: LINK_SHARE_SCHEMA,
+    up(db) {
+      db.exec(`
+        ALTER TABLE posts ADD COLUMN link_key TEXT;
+        ALTER TABLE marks ADD COLUMN post_link_key TEXT;
+        CREATE INDEX marks_post_link ON marks(post_link_key,stamp) WHERE post_link_key IS NOT NULL;
+      `);
+      const add = db.query("UPDATE posts SET link_key=? WHERE id=?");
+      for (const { id, url } of db.query("SELECT id,url FROM posts WHERE kind='link'").iterate() as Iterable<{ id: string; url: string }>) {
+        add.run(postLinkKey("link", url), id);
+      }
+      db.exec(`
+        CREATE INDEX post_link_shares ON posts(link_key,at DESC,id DESC) WHERE link_key IS NOT NULL;
+        -- Rebuild the post projection with address-scoped marks without reindexing the reading list.
+        INSERT OR IGNORE INTO meta(name,value)
+          SELECT 'derive', json_object('rules',value,'phase','threads','after','') FROM meta WHERE name='rules';
+        UPDATE meta SET value=json_set(value,'$.after','')
+          WHERE name='derive' AND json_valid(value) AND json_extract(value,'$.phase')='threads';
+      `);
     },
   },
 ];
@@ -598,10 +621,10 @@ export class LinksStore {
 
   // ---- writing sightings ----
 
-  /** Add a sighting unless it is already stored, or, given `now`, already past its retention. */
-  insertSighting(s: Sighting, now?: Date): boolean {
+  /** Add a sighting unless it is already stored or lies before the applicable cleanup cutoff. */
+  insertSighting(s: Sighting, retentionAt?: Date): boolean {
     const t = tier(s, this.owner);
-    if (now && expired(t, s.at, this.retention, now)) return false;
+    if (retentionAt && expired(t, s.at, this.retention, retentionAt)) return false;
     const result = this.db
       .query(
         `INSERT OR IGNORE INTO sightings (id, key, url, at, relation, by_kind, by_json, source, session, project, device, label, context, note, secret, action, tier)
@@ -611,6 +634,12 @@ export class LinksStore {
     if (result.changes === 0) return false;
     this.db.query("INSERT INTO sightings_fts (rowid, title, address, context) VALUES (?, ?, ?, ?)").run(result.lastInsertRowid, ...searchText(s));
     return true;
+  }
+
+  private retentionReference(now: Date): Date | undefined {
+    if (this.retention.automatic) return now;
+    const lastPrune = Date.parse(this.metaValue("manual_pruned_at") ?? "");
+    return Number.isFinite(lastPrune) ? new Date(lastPrune) : undefined;
   }
 
   private upsertSession(s: SessionInfo & { authoritativeTitle?: boolean }): void {
@@ -641,8 +670,9 @@ export class LinksStore {
       }
       const touched = new Set<string>();
       const now = this.now();
+      const retentionAt = this.retentionReference(now);
       let added = 0;
-      for (const s of c.sightings) if (this.insertSighting(s, now)) {
+      for (const s of c.sightings) if (this.insertSighting(s, retentionAt)) {
         added++;
         touched.add(s.key);
         if (!s.secret && !s.action && s.by.kind === "human" && (s.relation === "sent" || s.relation === "saved")) shareable = true;
@@ -702,6 +732,7 @@ export class LinksStore {
   }
 
   private pruneDue(): boolean {
+    if (!this.retention.automatic) return false;
     const now = this.now();
     const last = this.metaValue("pruned_at");
     return !(last && now.getTime() - Date.parse(last) < PRUNE_EVERY_MS && Date.parse(last) <= now.getTime());
@@ -903,7 +934,7 @@ export class LinksStore {
       } else then = next("state", keys[taken - 1]!.key);
     } else {
       const threads = this.db.query("SELECT DISTINCT thread FROM posts WHERE thread > ? ORDER BY thread LIMIT ?").all(String(p.after), UPKEEP_STEP.threads) as { thread: string }[];
-      const { taken, done } = takeFor(threads, UPKEEP_STEP.threads, this.stepMs, ({ thread }) => this.posts.recomputeThread(thread));
+      const { taken, done } = takeFor(threads, UPKEEP_STEP.threads, this.stepMs, ({ thread }) => this.posts.recomputeThread(thread, false));
       if (done) {
         this.db.exec("DELETE FROM threads WHERE NOT EXISTS (SELECT 1 FROM posts p WHERE p.thread = threads.thread)");
         then = null;
@@ -1075,7 +1106,10 @@ export class LinksStore {
           .query("DELETE FROM searches WHERE at < ? AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.search = searches.id)")
           .run(cutoff(now, r.researchDays)).changes;
         const posts = this.posts.prune(now);
-        if (!dryRun) this.setMeta("pruned_at", now.toISOString());
+        if (!dryRun) {
+          this.setMeta("pruned_at", now.toISOString());
+          if (!this.retention.automatic) this.setMeta("manual_pruned_at", now.toISOString());
+        }
         return { searches, posts };
       });
       if (dryRun) this.db.exec("ROLLBACK");
@@ -1149,6 +1183,7 @@ export class LinksStore {
 
   /** When a link leaves the store unless it is seen again or saved; null when it stays for good. */
   keptUntil(key: string): string | null {
+    if (!this.retention.automatic) return null;
     const rows = this.db.query("SELECT tier, max(at) AS at FROM sightings WHERE key = ? GROUP BY tier").all(key) as { tier: Tier; at: string }[];
     if (!rows.length || rows.some((x) => x.tier === "keep")) return null;
     return new Date(Math.max(...rows.map((x) => expiresAt(x.tier, x.at, this.retention)!.getTime()))).toISOString();
@@ -1351,14 +1386,17 @@ export class LinksStore {
       const { rowid: _r, by_json, by_kind: _k, tier: _t, secret, action, ...rest } = r;
       yield JSON.stringify({ t: "sighting", ...rest, by: JSON.parse(by_json), secret: !!secret, action: !!action });
     }
-    for (const r of this.db.query("SELECT * FROM marks ORDER BY stamp").iterate() as Iterable<any>) yield JSON.stringify({ t: "mark", ...r });
+    for (const r of this.db.query("SELECT * FROM marks ORDER BY stamp").iterate() as Iterable<any>) {
+      const { post_link_key, ...mark } = r;
+      yield JSON.stringify({ t: "mark", ...mark, ...(post_link_key ? { post_link_key } : {}) });
+    }
     for (const r of this.db.query("SELECT * FROM sessions ORDER BY id").iterate() as Iterable<any>) yield JSON.stringify({ t: "session", ...r });
     for (const r of this.db.query("SELECT * FROM searches ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "search", ...r });
     for (const r of this.db.query("SELECT * FROM feedback ORDER BY at, id").iterate() as Iterable<any>) yield JSON.stringify({ t: "feedback", ...r });
     if (!this.posts.available) return;
     // A post's files stay on this device; another one gets the post without them.
     for (const r of this.db.query("SELECT * FROM posts ORDER BY at, id").iterate() as Iterable<any>) {
-      const { by_json, by_kind: _k, files_here: _h, source: _s, open, ...rest } = r;
+      const { by_json, by_kind: _k, files_here: _h, source: _s, link_key: _l, open, ...rest } = r;
       yield JSON.stringify({ t: "post", ...rest, by: JSON.parse(by_json), open: !!open });
     }
     // Export reads. Drawer requests, including the original open/close verbs, belong to this Mac.
@@ -1366,16 +1404,17 @@ export class LinksStore {
   }
 
   /**
-   * Union another device's export into this store, then apply this store's retention. Order and
-   * repetition do not matter, and an export from before a prune merges to the same rows as one
-   * from after it.
+   * Union another device's export into this store. With automatic retention on, apply the same
+   * limits to imports as to local sightings.
    */
   importLines(lines: Iterable<string>): { sightings: number; marks: number; posts: number } {
     let sightings = 0;
     let marks = 0;
     let posts = 0;
+    const postArchiveKeys = new Set<string>();
     const now = this.now();
     write(this.db, () => {
+      const retentionAt = this.retentionReference(now);
       const touched = new Set<string>();
       const states = new Set<string>();
       const threads = new Set<string>();
@@ -1388,14 +1427,19 @@ export class LinksStore {
             project: r.project ?? undefined, device: r.device, label: r.label ?? undefined, context: r.context ?? undefined, note: r.note ?? undefined,
             secret: !!r.secret, action: !!r.action,
           };
-          if (this.insertSighting(s, now)) {
+          if (this.insertSighting(s, retentionAt)) {
             sightings++;
             touched.add(s.key);
           }
         } else if (r.t === "mark") {
-          const res = this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)").run(r.id, r.key, r.field, r.value, r.stamp, r.device);
-          if (res.changes) {
+          const key = r.field === "archived" && isPostKey(r.key) &&
+            typeof r.post_link_key === "string" && /^[a-f0-9]{32}$/.test(r.post_link_key) ? r.post_link_key : null;
+          const changed = key ? this.posts.importArchive(r, key) :
+            this.db.query("INSERT OR IGNORE INTO marks (id, key, field, value, stamp, device) VALUES (?, ?, ?, ?, ?, ?)")
+              .run(r.id, r.key, r.field, r.value, r.stamp, r.device).changes > 0;
+          if (changed) {
             marks++;
+            if (key) postArchiveKeys.add(key);
             if (isPostKey(r.key)) threads.add(r.key.slice("post:".length));
             else states.add(r.key);
             this.clock.observe(r.stamp);
@@ -1412,8 +1456,8 @@ export class LinksStore {
           // on the device that has them.
           const columns = POST_COLUMNS.filter((c) => r[c] !== undefined);
           const res = this.db
-            .query(`INSERT OR IGNORE INTO posts (${columns.join(", ")}, by_kind, by_json, open, source, files_here) VALUES (${columns.map(() => "?").join(", ")}, ?, ?, ?, 'import', 0)`)
-            .run(...columns.map((c) => r[c]), r.by?.kind ?? "agent", JSON.stringify(r.by ?? { kind: "agent" }), r.open ? 1 : 0);
+            .query(`INSERT OR IGNORE INTO posts (${columns.join(", ")}, by_kind, by_json, open, source, files_here, link_key) VALUES (${columns.map(() => "?").join(", ")}, ?, ?, ?, 'import', 0, ?)`)
+            .run(...columns.map((c) => r[c]), r.by?.kind ?? "agent", JSON.stringify(r.by ?? { kind: "agent" }), r.open ? 1 : 0, postLinkKey(r.kind, r.url));
           if (res.changes) {
             posts++;
             threads.add(r.thread);
@@ -1426,8 +1470,9 @@ export class LinksStore {
       for (const key of touched) this.recompute(key);
       for (const key of states) this.recomputeState(key);
       for (const thread of threads) this.posts.recomputeThread(thread);
+      for (const key of postArchiveKeys) this.posts.refreshAddress(key);
     });
-    this.prune({ now });
+    if (this.retention.automatic) this.prune({ now });
     return { sightings, marks, posts };
   }
 }

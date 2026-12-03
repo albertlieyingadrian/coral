@@ -65,7 +65,7 @@ describe.if(!!process.env.SPONGE_TIMING)("timed on a large store", () => {
     try {
       // With this much data, too, each query reads only its indexes.
       const at = NOW.toISOString();
-      const queries: [string, (string | number)[]][] = [[FROM_YOU_SQL, [at, 20]], [COMING_UP_SQL, [at, at, 3, 20]]];
+      const queries: [string, (string | number)[]][] = [[FROM_YOU_SQL, [at, "[]", 20]], [COMING_UP_SQL, [at, at, 3, "[]", 20]]];
       const reads = queries.flatMap(([sql, args]) =>
         (store.db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[])
           .map((r) => r.detail)

@@ -82,9 +82,9 @@ An agent's sandbox often lets a session read your files and write only in its wo
 ## What Board keeps
 
 - The reading list holds the links a person sent or saved and the links agents sent a person in their replies. A person's own work stays off it: their pull requests, CI runs, previews, dashboards and sites.
-- Those links stay for good. Own work stays 14 days and everything else agents mentioned or opened 30 days.
-- A post's title, reason and origin stay. Its files stay 30 days after the person last opened it, and all posts' files together stay under 500 MB; pinned posts keep theirs. An earlier version's files stay 7 days after the next one. Archived posts leave after 30 days, and notes after 90 unless pinned.
-- Every window is a setting under `retention` in `~/.config/oh/sponge.json`.
+- A shared web address gets one card. Its share history keeps who posted it, when, and what they said about it.
+- Board keeps its history by default. `oh-board stats` shows what it holds. `oh-board prune --dry-run` previews what the current cleanup rules would remove, and `oh-board prune` applies them. A paired archive keeps a small address marker so an older offline share stays archived after cleanup.
+- To run cleanup in the background, set `retention.automatic` to `true` in `~/.config/oh/sponge.json`. The rules keep work links for 14 days, other research links for 30, unpinned notes for 90, and unpinned archived posts for 30. They keep current unpinned files for 30 days after their last open, older versions for 7 days after replacement, and aim to keep post files under 500 MB.
 - Board serves its viewer on 127.0.0.1. Choose a paired device in OH Settings → Devices and allow Sync Board on both ends. OH Router exchanges posted pages and files, notes, and links you sent or saved. It resumes interrupted file transfers when the devices reconnect. Transcripts, surrounding chat text, visits and reading history stay on the device where they were recorded.
 - Before Board stores an address, the sentence around it, or a post's title or text, it replaces credentials it recognizes, such as API keys, tokens in queries and passwords in addresses. It refuses a posted text file that holds one and names the line.
 - The store still holds sentences from your sessions, so treat it like the transcripts it comes from.
