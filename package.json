@@ -18,6 +18,6 @@
     "@types/react-dom": "19.3.0",
     "typescript": "7.0.2",
     "@hraness/ra": "https://github.com/hraness/ra/releases/download/v0.3.0/hraness-ra-0.3.0.tgz",
-    "playwright-core": "1.65.1"
+    "playwright-core": "1.65.2"
   }
 }
