@@ -1,3 +1,6 @@
+/** The largest counter a stamp's four digits hold. */
+const MAX_COUNTER = 9999;
+
 /**
  * Hybrid logical clock stamps for last-writer-wins state shared between devices.
  *
@@ -17,7 +20,13 @@ export class Clock {
     if (wall > this.last) {
       this.last = wall;
       this.counter = 0;
-    } else this.counter++;
+    } else if (this.counter < MAX_COUNTER) this.counter++;
+    else {
+      // The counter has four digits. Past them, borrow the next millisecond so the stamp still
+      // parses and still sorts after the last one.
+      this.last++;
+      this.counter = 0;
+    }
     return format(this.last, this.counter, this.device);
   }
 
